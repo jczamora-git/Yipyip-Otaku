@@ -17,16 +17,46 @@ configure<ApplicationExtension> {
         applicationId = "com.jeiziproductions.yipyip.otaku"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "1.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    val keyAliasValue = System.getenv("ANDROID_KEY_ALIAS")
+    val keyPasswordValue = System.getenv("ANDROID_KEY_PASSWORD")
+    val hasReleaseSigning = !keystorePath.isNullOrBlank() &&
+        file(keystorePath).exists() &&
+        !keystorePassword.isNullOrBlank() &&
+        !keyAliasValue.isNullOrBlank() &&
+        !keyPasswordValue.isNullOrBlank()
+
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = file(keystorePath!!)
+                storePassword = keystorePassword
+                keyAlias = keyAliasValue
+                keyPassword = keyPasswordValue
+            }
+        }
+    }
+
     buildTypes {
         release {
-            isMinifyEnabled = true
-            isShrinkResources = true
+            // Aligned with upstream CloudStream (recloudstream/cloudstream):
+            // Dynamically loaded .cs3 plugins reference arbitrary Kotlin stdlib, CloudStream,
+            // Jackson, jsoup, NiceHttp, OkHttp, Rhino, and cryptography symbols that R8 cannot
+            // statically detect. Disabling minification and resource shrinking prevents R8 from
+            // stripping/renaming runtime classes (e.g. kotlin.collections.SetsKt) and obfuscating
+            // META-INF/services descriptors needed by ServiceLoader.
+            isMinifyEnabled = false
+            isShrinkResources = false
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
@@ -34,6 +64,7 @@ configure<ApplicationExtension> {
         }
         debug {
             isMinifyEnabled = false
+            isShrinkResources = false
         }
     }
 
@@ -88,6 +119,7 @@ dependencies {
     implementation(libs.kotlin.reflect)
     implementation(libs.nicehttp)
     implementation(libs.jsoup)
+    implementation(libs.gson)
     implementation(libs.jackson.module.kotlin)
     implementation(libs.jackson.databind)
     implementation(libs.rhino)

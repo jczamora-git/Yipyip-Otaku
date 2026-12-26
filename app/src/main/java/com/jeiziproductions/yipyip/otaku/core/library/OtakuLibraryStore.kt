@@ -1,0 +1,972 @@
+package com.jeiziproductions.yipyip.otaku.core.library
+
+import android.content.Context
+import com.jeiziproductions.yipyip.otaku.core.model.AnimeEpisode
+import com.jeiziproductions.yipyip.otaku.core.model.AnimeSummary
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+enum class MatchMethod {
+    AUTO,
+    MANUAL
+}
+
+data class ProviderSourceLink(
+    val anilistId: Int,
+    val sourceId: String,
+    val sourceName: String,
+    val providerAnimeId: String,
+    val providerUrl: String,
+    val displayTitle: String,
+    val thumbnailUrl: String? = null,
+    val mediaType: String? = null,
+    val matchMethod: MatchMethod = MatchMethod.MANUAL,
+    val confidence: Int? = null,
+    val verifiedAtMs: Long = 0L
+) {
+    fun toAnimeSummary(): AnimeSummary = AnimeSummary(
+        id = providerAnimeId,
+        url = providerUrl,
+        title = displayTitle,
+        thumbnailUrl = thumbnailUrl,
+        sourceId = sourceId,
+        mediaType = mediaType
+    )
+}
+
+enum class LibraryStatus(val label: String) {
+    WATCHING("Watching"),
+    COMPLETED("Completed"),
+    PLAN_TO_WATCH("Plan to Watch"),
+    ON_HOLD("On Hold"),
+    DROPPED("Dropped");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): LibraryStatus =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: PLAN_TO_WATCH
+    }
+}
+
+data class SavedAnimeEntry(
+    val id: String,
+    val url: String,
+    val title: String,
+    val thumbnailUrl: String? = null,
+    val sourceId: String,
+    val sourceName: String,
+    val mediaType: String? = null,
+    val addedAtMs: Long,
+    val status: LibraryStatus? = LibraryStatus.PLAN_TO_WATCH,
+    val isFavorite: Boolean = false,
+    val anilistId: Int? = null
+) {
+    fun toAnimeSummary(): AnimeSummary = AnimeSummary(
+        id = id,
+        url = url,
+        title = title,
+        thumbnailUrl = thumbnailUrl,
+        sourceId = sourceId,
+        mediaType = mediaType
+    )
+}
+
+data class WatchHistoryEntry(
+    val animeId: String,
+    val animeUrl: String,
+    val animeTitle: String,
+    val thumbnailUrl: String? = null,
+    val sourceId: String,
+    val sourceName: String,
+    val episodeId: String,
+    val episodeUrl: String,
+    val episodeName: String,
+    val episodeNumber: Float? = null,
+    val dubStatus: String? = null,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAtMs: Long
+) {
+    val progressFraction: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    val isCompleted: Boolean
+        get() = durationMs > 0L && progressFraction >= 0.92f
+
+    fun toAnimeSummary(): AnimeSummary = AnimeSummary(
+        id = animeId,
+        url = animeUrl,
+        title = animeTitle,
+        thumbnailUrl = thumbnailUrl,
+        sourceId = sourceId
+    )
+
+    fun toAnimeEpisode(): AnimeEpisode = AnimeEpisode(
+        id = episodeId,
+        url = episodeUrl,
+        name = episodeName,
+        episodeNumber = episodeNumber,
+        dubStatus = dubStatus
+    )
+}
+
+data class EpisodeProgressEntry(
+    val episodeId: String,
+    val animeId: String,
+    val sourceId: String,
+    val season: Int? = null,
+    val dubStatus: String? = null,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val updatedAtMs: Long = 0L
+) {
+    val progressFraction: Float
+        get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
+
+    val isCompleted: Boolean
+        get() = durationMs > 0L && progressFraction >= 0.90f
+}
+
+enum class SubtitleBackgroundStyle(val label: String) {
+    NONE("None"),
+    DARK("Transparent"),
+    SEMI_BLACK("Semi-black");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): SubtitleBackgroundStyle =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: NONE
+    }
+}
+
+enum class SubtitleEdgeStyle(val label: String) {
+    NONE("None"),
+    OUTLINE("Outline"),
+    SHADOW("Shadow");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): SubtitleEdgeStyle =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: OUTLINE
+    }
+}
+
+enum class SubtitleFontFamily(val label: String) {
+    DEFAULT("Default"),
+    SANS("Sans"),
+    SERIF("Serif"),
+    MONO("Mono");
+
+    companion object {
+        fun fromNameOrDefault(raw: String?): SubtitleFontFamily =
+            entries.firstOrNull { it.name.equals(raw, ignoreCase = true) } ?: DEFAULT
+    }
+}
+
+data class SubtitleAppearancePrefs(
+    val bottomPaddingFraction: Float = 0.14f,
+    val fontScale: Float = 1.0f,
+    val isBold: Boolean = false,
+    val isItalic: Boolean = false,
+    val fontFamily: SubtitleFontFamily = SubtitleFontFamily.DEFAULT,
+    val textColorArgb: Int = 0xFFFFFFFF.toInt(),
+    val backgroundStyle: SubtitleBackgroundStyle = SubtitleBackgroundStyle.NONE,
+    val backgroundOpacity: Float = 0.55f,
+    val edgeStyle: SubtitleEdgeStyle = SubtitleEdgeStyle.OUTLINE,
+    val overrideEmbeddedStyles: Boolean = true
+)
+
+data class PlayerPreferences(
+    val defaultSpeed: Float = 1.0f,
+    val autoPlayNext: Boolean = true,
+    val preferredQuality: String = "Auto",
+    val preferredServerHost: String? = null,
+    val subtitleAppearance: SubtitleAppearancePrefs = SubtitleAppearancePrefs(),
+    val developerModeEnabled: Boolean = false
+)
+
+data class AnimePlaybackPreferences(
+    val preferredQuality: String? = null,
+    val preferredFormat: String? = null,
+    val preferredServerHost: String? = null,
+    val preferredSubtitleLang: String? = null,
+    val subtitlesEnabled: Boolean? = null
+)
+
+/**
+ * Minimal local-first SharedPreferences store for Yipyip Otaku's Library,
+ * Continue Watching / Watch History, Search History, and Player Preferences.
+ *
+ * Always preserves `sourceId` so reopening any entry routes to the exact source extension.
+ */
+class OtakuLibraryStore(context: Context) {
+
+    private val prefs = (context.applicationContext ?: context)
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    private val _savedAnime = MutableStateFlow(loadSavedAnime())
+    val savedAnime: StateFlow<List<SavedAnimeEntry>> = _savedAnime.asStateFlow()
+
+    private val _watchHistory = MutableStateFlow(loadWatchHistory())
+    val watchHistory: StateFlow<List<WatchHistoryEntry>> = _watchHistory.asStateFlow()
+
+    private val _episodeProgress = MutableStateFlow(loadEpisodeProgress())
+    val episodeProgress: StateFlow<Map<String, EpisodeProgressEntry>> = _episodeProgress.asStateFlow()
+
+    private val _searchHistory = MutableStateFlow(loadSearchHistory())
+    val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
+
+    private val _playerPrefs = MutableStateFlow(loadPlayerPrefs())
+    val playerPrefs: StateFlow<PlayerPreferences> = _playerPrefs.asStateFlow()
+
+    private val _animePlaybackPrefs = MutableStateFlow(loadAnimePlaybackPrefs())
+    val animePlaybackPrefs: StateFlow<Map<String, AnimePlaybackPreferences>> = _animePlaybackPrefs.asStateFlow()
+
+    // Cached confirmed mappings: providerAnimeId -> anilistId
+    private val _anilistMappings = MutableStateFlow(loadAniListMappings())
+    val anilistMappings: StateFlow<Map<String, Int>> = _anilistMappings.asStateFlow()
+
+    // Verified provider links: anilistId -> ProviderSourceLink (AUTO or MANUAL)
+    private val _anilistProviderLinks = MutableStateFlow(loadAniListProviderLinks())
+    val anilistProviderLinks: StateFlow<Map<Int, ProviderSourceLink>> = _anilistProviderLinks.asStateFlow()
+
+    fun getCachedAniListId(animeId: String): Int? = _anilistMappings.value[animeId]
+
+    fun saveAniListMapping(animeId: String, anilistId: Int) {
+        if (animeId.isBlank() || anilistId <= 0) return
+        val next = _anilistMappings.value + (animeId to anilistId)
+        _anilistMappings.value = next
+        persistAniListMappings(next)
+    }
+
+    fun getProviderSourceLink(anilistId: Int): ProviderSourceLink? = _anilistProviderLinks.value[anilistId]
+
+    fun getLinkedProviderAnime(anilistId: Int): AnimeSummary? =
+        _anilistProviderLinks.value[anilistId]?.toAnimeSummary()
+
+    fun saveAniListProviderLink(link: ProviderSourceLink) {
+        if (link.anilistId <= 0 || link.providerAnimeId.isBlank()) return
+        val existing = _anilistProviderLinks.value[link.anilistId]
+        // Never let an AUTO match silently overwrite a MANUAL confirmed link
+        if (existing != null && existing.matchMethod == MatchMethod.MANUAL && link.matchMethod == MatchMethod.AUTO) {
+            return
+        }
+        val next = _anilistProviderLinks.value + (link.anilistId to link)
+        _anilistProviderLinks.value = next
+        persistAniListProviderLinks(next)
+        saveAniListMapping(link.providerAnimeId, link.anilistId)
+    }
+
+    fun saveAniListProviderLink(anilistId: Int, providerAnime: AnimeSummary, sourceName: String = providerAnime.sourceId.substringAfterLast(':')) {
+        saveAniListProviderLink(
+            ProviderSourceLink(
+                anilistId = anilistId,
+                sourceId = providerAnime.sourceId,
+                sourceName = sourceName,
+                providerAnimeId = providerAnime.id,
+                providerUrl = providerAnime.url,
+                displayTitle = providerAnime.title,
+                thumbnailUrl = providerAnime.thumbnailUrl,
+                mediaType = providerAnime.mediaType,
+                matchMethod = MatchMethod.MANUAL,
+                confidence = 100,
+                verifiedAtMs = System.currentTimeMillis()
+            )
+        )
+    }
+
+    fun clearAniListProviderLink(anilistId: Int) {
+        if (anilistId <= 0) return
+        val next = _anilistProviderLinks.value - anilistId
+        _anilistProviderLinks.value = next
+        persistAniListProviderLinks(next)
+    }
+
+    /** Clears list status without touching Favorites or watch history. */
+    fun clearLibraryStatus(animeId: String, anilistId: Int? = null) {
+        val current = _savedAnime.value
+        val existing = current.firstOrNull { it.id == animeId || (anilistId != null && it.anilistId == anilistId) }
+            ?: return
+        val updated = if (existing.isFavorite) {
+            current.map { if (it.id == existing.id) it.copy(status = null) else it }
+        } else {
+            current.filterNot { it.id == existing.id }
+        }
+        _savedAnime.value = updated
+        persistSavedAnime(updated)
+    }
+
+    fun getAnimePlaybackPrefs(animeId: String): AnimePlaybackPreferences =
+        _animePlaybackPrefs.value[animeId] ?: AnimePlaybackPreferences()
+
+    fun updateAnimeQualityPref(
+        animeId: String,
+        preferredQuality: String?,
+        preferredFormat: String? = null,
+        preferredServerHost: String? = null
+    ) {
+        if (animeId.isBlank()) return
+        val current = getAnimePlaybackPrefs(animeId)
+        val updated = current.copy(
+            preferredQuality = preferredQuality,
+            preferredFormat = preferredFormat,
+            preferredServerHost = preferredServerHost
+        )
+        val nextMap = _animePlaybackPrefs.value + (animeId to updated)
+        _animePlaybackPrefs.value = nextMap
+        persistAnimePlaybackPrefs(nextMap)
+    }
+
+    fun updateAnimeSubtitlePref(
+        animeId: String,
+        preferredSubtitleLang: String?,
+        subtitlesEnabled: Boolean
+    ) {
+        if (animeId.isBlank()) return
+        val current = getAnimePlaybackPrefs(animeId)
+        val updated = current.copy(
+            preferredSubtitleLang = if (subtitlesEnabled) preferredSubtitleLang else null,
+            subtitlesEnabled = subtitlesEnabled
+        )
+        val nextMap = _animePlaybackPrefs.value + (animeId to updated)
+        _animePlaybackPrefs.value = nextMap
+        persistAnimePlaybackPrefs(nextMap)
+    }
+
+    fun isSaved(animeId: String, anilistId: Int? = null): Boolean =
+        _savedAnime.value.any { it.id == animeId || (anilistId != null && it.anilistId == anilistId) }
+
+    fun findSavedEntry(animeId: String, anilistId: Int? = null): SavedAnimeEntry? =
+        _savedAnime.value.firstOrNull { it.id == animeId || (anilistId != null && it.anilistId == anilistId) }
+
+    fun toggleSaved(anime: AnimeSummary, sourceName: String, anilistId: Int? = null): Boolean {
+        val current = _savedAnime.value
+        val existing = current.firstOrNull { it.id == anime.id || (anilistId != null && it.anilistId == anilistId) }
+        val updated = if (existing != null) {
+            current.filterNot { it.id == existing.id }
+        } else {
+            listOf(
+                SavedAnimeEntry(
+                    id = anime.id,
+                    url = anime.url,
+                    title = anime.title,
+                    thumbnailUrl = anime.thumbnailUrl,
+                    sourceId = anime.sourceId,
+                    sourceName = sourceName,
+                    mediaType = anime.mediaType,
+                    addedAtMs = System.currentTimeMillis(),
+                    status = LibraryStatus.PLAN_TO_WATCH,
+                    isFavorite = false,
+                    anilistId = anilistId
+                )
+            ) + current
+        }
+        _savedAnime.value = updated
+        persistSavedAnime(updated)
+        return existing == null
+    }
+
+    fun setLibraryStatus(
+        anime: AnimeSummary,
+        sourceName: String,
+        status: LibraryStatus,
+        anilistId: Int? = null
+    ) {
+        val current = _savedAnime.value
+        val existing = current.firstOrNull { it.id == anime.id || (anilistId != null && it.anilistId == anilistId) }
+        val updated = if (existing != null) {
+            val replacement = existing.copy(
+                title = anime.title.ifBlank { existing.title },
+                thumbnailUrl = anime.thumbnailUrl ?: existing.thumbnailUrl,
+                status = status,
+                anilistId = anilistId ?: existing.anilistId
+            )
+            current.map { if (it.id == existing.id) replacement else it }
+        } else {
+            listOf(
+                SavedAnimeEntry(
+                    id = anime.id,
+                    url = anime.url,
+                    title = anime.title,
+                    thumbnailUrl = anime.thumbnailUrl,
+                    sourceId = anime.sourceId,
+                    sourceName = sourceName,
+                    mediaType = anime.mediaType,
+                    addedAtMs = System.currentTimeMillis(),
+                    status = status,
+                    isFavorite = false,
+                    anilistId = anilistId
+                )
+            ) + current
+        }
+        _savedAnime.value = updated
+        persistSavedAnime(updated)
+    }
+
+    fun toggleFavorite(
+        anime: AnimeSummary,
+        sourceName: String,
+        anilistId: Int? = null
+    ): Boolean {
+        val current = _savedAnime.value
+        val existing = current.firstOrNull { it.id == anime.id || (anilistId != null && it.anilistId == anilistId) }
+        val newFav = !(existing?.isFavorite ?: false)
+        val updated = if (existing != null) {
+            val replacement = existing.copy(
+                isFavorite = newFav,
+                anilistId = anilistId ?: existing.anilistId
+            )
+            current.map { if (it.id == existing.id) replacement else it }
+        } else {
+            listOf(
+                SavedAnimeEntry(
+                    id = anime.id,
+                    url = anime.url,
+                    title = anime.title,
+                    thumbnailUrl = anime.thumbnailUrl,
+                    sourceId = anime.sourceId,
+                    sourceName = sourceName,
+                    mediaType = anime.mediaType,
+                    addedAtMs = System.currentTimeMillis(),
+                    status = LibraryStatus.PLAN_TO_WATCH,
+                    isFavorite = true,
+                    anilistId = anilistId
+                )
+            ) + current
+        }
+        _savedAnime.value = updated
+        persistSavedAnime(updated)
+        return newFav
+    }
+
+    fun removeSaved(animeId: String) {
+        val updated = _savedAnime.value.filterNot { it.id == animeId }
+        _savedAnime.value = updated
+        persistSavedAnime(updated)
+    }
+
+    fun getHistoryForAnime(animeId: String): WatchHistoryEntry? =
+        _watchHistory.value.firstOrNull { it.animeId == animeId }
+
+    fun getEpisodeProgress(episodeId: String): EpisodeProgressEntry? =
+        _episodeProgress.value[episodeId]
+
+    fun getResumePositionMs(episodeId: String): Long {
+        val ep = _episodeProgress.value[episodeId]
+        if (ep != null) {
+            return if (ep.isCompleted) 0L else ep.positionMs.coerceAtLeast(0L)
+        }
+        val entry = _watchHistory.value.firstOrNull { it.episodeId == episodeId } ?: return 0L
+        return if (entry.isCompleted) 0L else entry.positionMs.coerceAtLeast(0L)
+    }
+
+    fun recordProgress(
+        anime: AnimeSummary,
+        sourceName: String,
+        episode: AnimeEpisode,
+        positionMs: Long,
+        durationMs: Long
+    ) {
+        val safePos = positionMs.coerceAtLeast(0L)
+        val safeDur = durationMs.coerceAtLeast(0L)
+        if (safePos == 0L && safeDur == 0L) return
+        val now = System.currentTimeMillis()
+        val entry = WatchHistoryEntry(
+            animeId = anime.id,
+            animeUrl = anime.url,
+            animeTitle = anime.title,
+            thumbnailUrl = anime.thumbnailUrl,
+            sourceId = anime.sourceId,
+            sourceName = sourceName,
+            episodeId = episode.id,
+            episodeUrl = episode.url,
+            episodeName = episode.name,
+            episodeNumber = episode.episodeNumber,
+            dubStatus = episode.dubStatus,
+            positionMs = safePos,
+            durationMs = safeDur,
+            updatedAtMs = now
+        )
+        val updated = (listOf(entry) + _watchHistory.value.filterNot { it.animeId == anime.id })
+            .take(MAX_HISTORY)
+        _watchHistory.value = updated
+        persistWatchHistory(updated)
+
+        val epEntry = EpisodeProgressEntry(
+            episodeId = episode.id,
+            animeId = anime.id,
+            sourceId = anime.sourceId,
+            season = episode.season,
+            dubStatus = episode.dubStatus,
+            positionMs = safePos,
+            durationMs = safeDur,
+            updatedAtMs = now
+        )
+        val nextEpMap = _episodeProgress.value.toMutableMap()
+        nextEpMap[episode.id] = epEntry
+        val trimmed = if (nextEpMap.size > MAX_EPISODE_PROGRESS) {
+            nextEpMap.entries
+                .sortedByDescending { it.value.updatedAtMs }
+                .take(MAX_EPISODE_PROGRESS)
+                .associate { it.key to it.value }
+        } else {
+            nextEpMap
+        }
+        _episodeProgress.value = trimmed
+        persistEpisodeProgress(trimmed)
+    }
+
+    fun removeHistory(animeId: String) {
+        val updated = _watchHistory.value.filterNot { it.animeId == animeId }
+        _watchHistory.value = updated
+        persistWatchHistory(updated)
+    }
+
+    fun clearHistory() {
+        _watchHistory.value = emptyList()
+        prefs.edit().remove(KEY_HISTORY).apply()
+    }
+
+    fun addSearchQuery(raw: String) {
+        val q = raw.trim()
+        if (q.isEmpty()) return
+        val updated = (listOf(q) + _searchHistory.value.filterNot { it.equals(q, ignoreCase = true) })
+            .take(MAX_SEARCH_HISTORY)
+        _searchHistory.value = updated
+        persistSearchHistory(updated)
+    }
+
+    fun removeSearchQuery(query: String) {
+        val updated = _searchHistory.value.filterNot { it.equals(query, ignoreCase = true) }
+        _searchHistory.value = updated
+        persistSearchHistory(updated)
+    }
+
+    fun clearSearchHistory() {
+        _searchHistory.value = emptyList()
+        prefs.edit().remove(KEY_SEARCH_HISTORY).apply()
+    }
+
+    fun updatePlayerPrefs(updated: PlayerPreferences) {
+        _playerPrefs.value = updated
+        val sa = updated.subtitleAppearance
+        val saObj = JSONObject().apply {
+            put("bottomPaddingFraction", sa.bottomPaddingFraction.toDouble())
+            put("fontScale", sa.fontScale.toDouble())
+            put("isBold", sa.isBold)
+            put("isItalic", sa.isItalic)
+            put("fontFamily", sa.fontFamily.name)
+            put("textColorArgb", sa.textColorArgb)
+            put("backgroundStyle", sa.backgroundStyle.name)
+            put("backgroundOpacity", sa.backgroundOpacity.toDouble())
+            put("edgeStyle", sa.edgeStyle.name)
+            put("overrideEmbeddedStyles", sa.overrideEmbeddedStyles)
+        }
+        val obj = JSONObject().apply {
+            put("defaultSpeed", updated.defaultSpeed.toDouble())
+            put("autoPlayNext", updated.autoPlayNext)
+            put("preferredQuality", updated.preferredQuality)
+            updated.preferredServerHost?.let { put("preferredServerHost", it) }
+            put("subtitleAppearance", saObj)
+            put("developerModeEnabled", updated.developerModeEnabled)
+        }
+        prefs.edit().putString(KEY_PLAYER_PREFS, obj.toString()).apply()
+    }
+
+    fun updateSubtitleAppearance(appearance: SubtitleAppearancePrefs) {
+        val clamped = appearance.copy(
+            bottomPaddingFraction = appearance.bottomPaddingFraction.coerceIn(0.05f, 0.35f),
+            fontScale = appearance.fontScale.coerceIn(0.65f, 1.65f),
+            backgroundOpacity = appearance.backgroundOpacity.coerceIn(0.1f, 0.95f)
+        )
+        updatePlayerPrefs(_playerPrefs.value.copy(subtitleAppearance = clamped))
+    }
+
+    private fun loadSavedAnime(): List<SavedAnimeEntry> {
+        val raw = prefs.getString(KEY_SAVED, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val id = o.optString("id")
+                    val url = o.optString("url")
+                    val sourceId = o.optString("sourceId")
+                    if (id.isBlank() || url.isBlank() || sourceId.isBlank()) continue
+                    add(
+                        SavedAnimeEntry(
+                            id = id,
+                            url = url,
+                            title = o.optString("title").ifBlank { "Untitled" },
+                            thumbnailUrl = o.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                            sourceId = sourceId,
+                            sourceName = o.optString("sourceName").ifBlank { sourceId },
+                            mediaType = o.optString("mediaType").takeIf { it.isNotBlank() },
+                            addedAtMs = o.optLong("addedAtMs", 0L),
+                            status = if (o.has("status") && o.isNull("status")) {
+                                null
+                            } else {
+                                LibraryStatus.fromNameOrDefault(o.optString("status").takeIf { it.isNotBlank() && it != "null" })
+                            },
+                            isFavorite = o.optBoolean("isFavorite", false),
+                            anilistId = if (o.has("anilistId") && !o.isNull("anilistId")) o.optInt("anilistId") else null
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistSavedAnime(list: List<SavedAnimeEntry>) {
+        val arr = JSONArray()
+        list.forEach { e ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", e.id)
+                    put("url", e.url)
+                    put("title", e.title)
+                    e.thumbnailUrl?.let { put("thumbnailUrl", it) }
+                    put("sourceId", e.sourceId)
+                    put("sourceName", e.sourceName)
+                    e.mediaType?.let { put("mediaType", it) }
+                    put("addedAtMs", e.addedAtMs)
+                    if (e.status != null) put("status", e.status.name) else put("status", JSONObject.NULL)
+                    put("isFavorite", e.isFavorite)
+                    e.anilistId?.let { put("anilistId", it) }
+                }
+            )
+        }
+        prefs.edit().putString(KEY_SAVED, arr.toString()).apply()
+    }
+
+    private fun loadWatchHistory(): List<WatchHistoryEntry> {
+        val raw = prefs.getString(KEY_HISTORY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val o = arr.optJSONObject(i) ?: continue
+                    val animeId = o.optString("animeId")
+                    val episodeId = o.optString("episodeId")
+                    val sourceId = o.optString("sourceId")
+                    if (animeId.isBlank() || episodeId.isBlank() || sourceId.isBlank()) continue
+                    add(
+                        WatchHistoryEntry(
+                            animeId = animeId,
+                            animeUrl = o.optString("animeUrl"),
+                            animeTitle = o.optString("animeTitle").ifBlank { "Untitled" },
+                            thumbnailUrl = o.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                            sourceId = sourceId,
+                            sourceName = o.optString("sourceName").ifBlank { sourceId },
+                            episodeId = episodeId,
+                            episodeUrl = o.optString("episodeUrl"),
+                            episodeName = o.optString("episodeName").ifBlank { "Episode" },
+                            episodeNumber = if (o.has("episodeNumber") && !o.isNull("episodeNumber")) {
+                                o.optDouble("episodeNumber").toFloat()
+                            } else null,
+                            dubStatus = o.optString("dubStatus").takeIf { it.isNotBlank() },
+                            positionMs = o.optLong("positionMs", 0L),
+                            durationMs = o.optLong("durationMs", 0L),
+                            updatedAtMs = o.optLong("updatedAtMs", 0L)
+                        )
+                    )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistWatchHistory(list: List<WatchHistoryEntry>) {
+        val arr = JSONArray()
+        list.forEach { e ->
+            arr.put(
+                JSONObject().apply {
+                    put("animeId", e.animeId)
+                    put("animeUrl", e.animeUrl)
+                    put("animeTitle", e.animeTitle)
+                    e.thumbnailUrl?.let { put("thumbnailUrl", it) }
+                    put("sourceId", e.sourceId)
+                    put("sourceName", e.sourceName)
+                    put("episodeId", e.episodeId)
+                    put("episodeUrl", e.episodeUrl)
+                    put("episodeName", e.episodeName)
+                    e.episodeNumber?.let { put("episodeNumber", it.toDouble()) }
+                    e.dubStatus?.let { put("dubStatus", it) }
+                    put("positionMs", e.positionMs)
+                    put("durationMs", e.durationMs)
+                    put("updatedAtMs", e.updatedAtMs)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_HISTORY, arr.toString()).apply()
+    }
+
+    private fun loadEpisodeProgress(): Map<String, EpisodeProgressEntry> {
+        val raw = prefs.getString(KEY_EPISODE_PROGRESS, null) ?: return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val result = LinkedHashMap<String, EpisodeProgressEntry>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val o = root.optJSONObject(id) ?: continue
+                val animeId = o.optString("animeId")
+                val sourceId = o.optString("sourceId")
+                if (animeId.isBlank() || sourceId.isBlank()) continue
+                result[id] = EpisodeProgressEntry(
+                    episodeId = id,
+                    animeId = animeId,
+                    sourceId = sourceId,
+                    season = if (o.has("season") && !o.isNull("season")) o.optInt("season") else null,
+                    dubStatus = o.optString("dubStatus").takeIf { it.isNotBlank() },
+                    positionMs = o.optLong("positionMs", 0L),
+                    durationMs = o.optLong("durationMs", 0L),
+                    updatedAtMs = o.optLong("updatedAtMs", 0L)
+                )
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistEpisodeProgress(map: Map<String, EpisodeProgressEntry>) {
+        val root = JSONObject()
+        map.forEach { (id, e) ->
+            root.put(
+                id,
+                JSONObject().apply {
+                    put("animeId", e.animeId)
+                    put("sourceId", e.sourceId)
+                    e.season?.let { put("season", it) }
+                    e.dubStatus?.let { put("dubStatus", it) }
+                    put("positionMs", e.positionMs)
+                    put("durationMs", e.durationMs)
+                    put("updatedAtMs", e.updatedAtMs)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_EPISODE_PROGRESS, root.toString()).apply()
+    }
+
+    private fun loadSearchHistory(): List<String> {
+        val raw = prefs.getString(KEY_SEARCH_HISTORY, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i).trim()
+                    if (s.isNotEmpty()) add(s)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistSearchHistory(list: List<String>) {
+        val arr = JSONArray()
+        list.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_SEARCH_HISTORY, arr.toString()).apply()
+    }
+
+    private fun loadPlayerPrefs(): PlayerPreferences {
+        val raw = prefs.getString(KEY_PLAYER_PREFS, null) ?: return PlayerPreferences()
+        return runCatching {
+            val o = JSONObject(raw)
+            val saObj = o.optJSONObject("subtitleAppearance")
+            val sa = if (saObj != null) {
+                SubtitleAppearancePrefs(
+                    bottomPaddingFraction = saObj.optDouble("bottomPaddingFraction", 0.14).toFloat().coerceIn(0.05f, 0.35f),
+                    fontScale = saObj.optDouble("fontScale", 1.0).toFloat().coerceIn(0.65f, 1.65f),
+                    isBold = saObj.optBoolean("isBold", false),
+                    isItalic = saObj.optBoolean("isItalic", false),
+                    fontFamily = SubtitleFontFamily.fromNameOrDefault(saObj.optString("fontFamily")),
+                    textColorArgb = saObj.optInt("textColorArgb", 0xFFFFFFFF.toInt()),
+                    backgroundStyle = SubtitleBackgroundStyle.fromNameOrDefault(saObj.optString("backgroundStyle")),
+                    backgroundOpacity = saObj.optDouble("backgroundOpacity", 0.55).toFloat().coerceIn(0.1f, 0.95f),
+                    edgeStyle = SubtitleEdgeStyle.fromNameOrDefault(saObj.optString("edgeStyle")),
+                    overrideEmbeddedStyles = saObj.optBoolean("overrideEmbeddedStyles", true)
+                )
+            } else {
+                SubtitleAppearancePrefs()
+            }
+            PlayerPreferences(
+                defaultSpeed = o.optDouble("defaultSpeed", 1.0).toFloat().coerceIn(0.5f, 2.5f),
+                autoPlayNext = o.optBoolean("autoPlayNext", true),
+                preferredQuality = o.optString("preferredQuality", "Auto").ifBlank { "Auto" },
+                preferredServerHost = o.optString("preferredServerHost").takeIf { it.isNotBlank() },
+                subtitleAppearance = sa,
+                developerModeEnabled = o.optBoolean("developerModeEnabled", false)
+            )
+        }.getOrDefault(PlayerPreferences())
+    }
+
+    private fun loadAnimePlaybackPrefs(): Map<String, AnimePlaybackPreferences> {
+        val raw = prefs.getString(KEY_ANIME_PREFS, null) ?: return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val result = LinkedHashMap<String, AnimePlaybackPreferences>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val id = keys.next()
+                val o = root.optJSONObject(id) ?: continue
+                result[id] = AnimePlaybackPreferences(
+                    preferredQuality = o.optString("preferredQuality").takeIf { it.isNotBlank() },
+                    preferredFormat = o.optString("preferredFormat").takeIf { it.isNotBlank() },
+                    preferredServerHost = o.optString("preferredServerHost").takeIf { it.isNotBlank() },
+                    preferredSubtitleLang = o.optString("preferredSubtitleLang").takeIf { it.isNotBlank() },
+                    subtitlesEnabled = if (o.has("subtitlesEnabled")) o.optBoolean("subtitlesEnabled") else null
+                )
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistAnimePlaybackPrefs(map: Map<String, AnimePlaybackPreferences>) {
+        val root = JSONObject()
+        map.forEach { (id, p) ->
+            root.put(
+                id,
+                JSONObject().apply {
+                    p.preferredQuality?.let { put("preferredQuality", it) }
+                    p.preferredFormat?.let { put("preferredFormat", it) }
+                    p.preferredServerHost?.let { put("preferredServerHost", it) }
+                    p.preferredSubtitleLang?.let { put("preferredSubtitleLang", it) }
+                    p.subtitlesEnabled?.let { put("subtitlesEnabled", it) }
+                }
+            )
+        }
+        prefs.edit().putString(KEY_ANIME_PREFS, root.toString()).apply()
+    }
+
+    // Per-episode + subtitle-language timing offsets in ms ("$episodeId|$lang" -> offsetMs)
+    private val _subtitleOffsets = MutableStateFlow(loadSubtitleOffsets())
+    val subtitleOffsets: StateFlow<Map<String, Long>> = _subtitleOffsets.asStateFlow()
+
+    fun getSubtitleOffsetMs(episodeId: String, language: String): Long {
+        val key = "${episodeId}|${language.trim().lowercase()}"
+        return _subtitleOffsets.value[key] ?: 0L
+    }
+
+    fun setSubtitleOffsetMs(episodeId: String, language: String, offsetMs: Long) {
+        if (episodeId.isBlank() || language.isBlank()) return
+        val key = "${episodeId}|${language.trim().lowercase()}"
+        val next = if (offsetMs == 0L) {
+            _subtitleOffsets.value - key
+        } else {
+            _subtitleOffsets.value + (key to offsetMs.coerceIn(-10_000L, 10_000L))
+        }
+        _subtitleOffsets.value = next
+        persistSubtitleOffsets(next)
+    }
+
+    private fun loadSubtitleOffsets(): Map<String, Long> {
+        val raw = prefs.getString(KEY_SUB_OFFSETS, null) ?: return emptyMap()
+        return runCatching {
+            val o = JSONObject(raw)
+            val map = LinkedHashMap<String, Long>()
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                map[k] = o.optLong(k, 0L)
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistSubtitleOffsets(map: Map<String, Long>) {
+        val o = JSONObject()
+        map.forEach { (k, v) -> if (v != 0L) o.put(k, v) }
+        prefs.edit().putString(KEY_SUB_OFFSETS, o.toString()).apply()
+    }
+
+    private fun loadAniListMappings(): Map<String, Int> {
+        val raw = prefs.getString(KEY_ANILIST_MAP, null) ?: return emptyMap()
+        return runCatching {
+            val o = JSONObject(raw)
+            val map = LinkedHashMap<String, Int>()
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = o.optInt(k, 0)
+                if (k.isNotBlank() && v > 0) map[k] = v
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistAniListMappings(map: Map<String, Int>) {
+        val o = JSONObject()
+        map.forEach { (k, v) -> o.put(k, v) }
+        prefs.edit().putString(KEY_ANILIST_MAP, o.toString()).apply()
+    }
+
+    private fun loadAniListProviderLinks(): Map<Int, ProviderSourceLink> {
+        val raw = prefs.getString(KEY_ANILIST_LINKS, null) ?: return emptyMap()
+        return runCatching {
+            val o = JSONObject(raw)
+            val map = LinkedHashMap<Int, ProviderSourceLink>()
+            val keys = o.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val id = k.toIntOrNull() ?: continue
+                val item = o.optJSONObject(k) ?: continue
+                val animeId = item.optString("providerAnimeId").ifBlank { item.optString("id") }
+                val url = item.optString("providerUrl").ifBlank { item.optString("url") }
+                val sourceId = item.optString("sourceId")
+                if (animeId.isBlank() || url.isBlank() || sourceId.isBlank()) continue
+                val methodRaw = item.optString("matchMethod")
+                val method = if (methodRaw.equals("AUTO", ignoreCase = true)) MatchMethod.AUTO else MatchMethod.MANUAL
+                map[id] = ProviderSourceLink(
+                    anilistId = id,
+                    sourceId = sourceId,
+                    sourceName = item.optString("sourceName").ifBlank { sourceId.substringAfterLast(':') },
+                    providerAnimeId = animeId,
+                    providerUrl = url,
+                    displayTitle = item.optString("displayTitle").ifBlank { item.optString("title").ifBlank { "Untitled" } },
+                    thumbnailUrl = item.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                    mediaType = item.optString("mediaType").takeIf { it.isNotBlank() },
+                    matchMethod = method,
+                    confidence = if (item.has("confidence") && !item.isNull("confidence")) item.optInt("confidence") else null,
+                    verifiedAtMs = item.optLong("verifiedAtMs", 0L)
+                )
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistAniListProviderLinks(map: Map<Int, ProviderSourceLink>) {
+        val root = JSONObject()
+        map.forEach { (anilistId, link) ->
+            root.put(
+                anilistId.toString(),
+                JSONObject().apply {
+                    put("anilistId", link.anilistId)
+                    put("sourceId", link.sourceId)
+                    put("sourceName", link.sourceName)
+                    put("providerAnimeId", link.providerAnimeId)
+                    put("providerUrl", link.providerUrl)
+                    put("displayTitle", link.displayTitle)
+                    link.thumbnailUrl?.let { put("thumbnailUrl", it) }
+                    link.mediaType?.let { put("mediaType", it) }
+                    put("matchMethod", link.matchMethod.name)
+                    link.confidence?.let { put("confidence", it) }
+                    put("verifiedAtMs", link.verifiedAtMs)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_ANILIST_LINKS, root.toString()).apply()
+    }
+
+    companion object {
+        private const val PREFS_NAME = "yipyip_otaku_library_prefs"
+        private const val KEY_SAVED = "saved_anime"
+        private const val KEY_HISTORY = "watch_history"
+        private const val KEY_EPISODE_PROGRESS = "episode_progress"
+        private const val KEY_SEARCH_HISTORY = "search_history"
+        private const val KEY_PLAYER_PREFS = "player_prefs"
+        private const val KEY_ANIME_PREFS = "anime_playback_prefs"
+        private const val KEY_ANILIST_MAP = "anilist_mappings"
+        private const val KEY_ANILIST_LINKS = "anilist_provider_links"
+        private const val KEY_SUB_OFFSETS = "subtitle_offsets"
+        private const val MAX_HISTORY = 100
+        private const val MAX_EPISODE_PROGRESS = 500
+        private const val MAX_SEARCH_HISTORY = 12
+    }
+}

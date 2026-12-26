@@ -1,0 +1,376 @@
+package com.jeiziproductions.yipyip.otaku.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.jeiziproductions.yipyip.otaku.core.anilist.ANILIST_GENRES
+import com.jeiziproductions.yipyip.otaku.core.anilist.AniListCatalogCategory
+import com.jeiziproductions.yipyip.otaku.core.anilist.AniListMedia
+import com.jeiziproductions.yipyip.otaku.core.library.WatchHistoryEntry
+import com.jeiziproductions.yipyip.otaku.ui.app.AniListFeedState
+import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuBrandMark
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuCompactButton
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuErrorBanner
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuIconButton
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPosterCard
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPosterPlaceholder
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPosterVariant
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSearchShortcut
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSectionHeader
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val CarouselPosterWidth = 124.dp
+private val ContinuePosterWidth = 132.dp
+
+/**
+ * Artwork-first, monochrome Yipyip Otaku Discover / Home screen:
+ * 1. Brand header with optional update timestamp
+ * 2. Unified search shortcut (`OtakuSearchShortcut`)
+ * 3. Continue Watching (local state only)
+ * 4. Trending Now (AniList)
+ * 5. This Season (AniList)
+ * 6. Top Rated (AniList)
+ * 7. Explore (Genres & Airing Calendar cards)
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun HomeScreen(
+    state: OtakuAppState,
+    onOpenSearch: () -> Unit,
+    onOpenLibrary: (initialTab: Int) -> Unit,
+    onOpenExtensions: () -> Unit,
+    onResumeHistory: (WatchHistoryEntry) -> Unit,
+    onOpenHistoryDetails: (WatchHistoryEntry) -> Unit,
+    onOpenAniListAnime: (AniListMedia) -> Unit,
+    onOpenSeeAll: (AniListCatalogCategory) -> Unit,
+    onOpenGenre: (String) -> Unit,
+    onOpenAiringCalendar: () -> Unit,
+    onRefreshDiscovery: () -> Unit
+) {
+    val activeSource = state.selectedSource
+    val continueWatching = state.continueWatching
+    val updatedFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+
+    PullToRefreshBox(
+        isRefreshing = state.isRefreshingDiscovery,
+        onRefresh = onRefreshDiscovery,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(OtakuColors.Background)
+    ) {
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding(),
+            contentPadding = PaddingValues(top = OtakuMetrics.Space12, bottom = OtakuMetrics.Space32),
+            verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space24)
+        ) {
+            // A. Header
+            item(key = "header") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Bottom
+                ) {
+                    OtakuBrandMark()
+                    if (state.lastDiscoveryUpdatedMs > 0L) {
+                        Text(
+                            text = updatedFmt.format(Date(state.lastDiscoveryUpdatedMs)),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OtakuColors.TextMuted,
+                            modifier = Modifier.padding(bottom = 3.dp)
+                        )
+                    }
+                }
+            }
+
+            // B. Unified Search Shortcut
+            item(key = "search_bar") {
+                OtakuSearchShortcut(
+                    placeholder = "Search anime...",
+                    onClick = onOpenSearch,
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                )
+            }
+
+            // Setup banner only when zero streaming sources are loaded
+            if (activeSource == null) {
+                item(key = "setup_banner") {
+                    Surface(
+                        color = OtakuColors.Surface,
+                        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                        border = BorderStroke(0.8.dp, OtakuColors.Border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = OtakuMetrics.CardPadding,
+                                vertical = OtakuMetrics.CardPaddingCompact
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Connect a streaming source",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = OtakuColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Load an extension to stream episodes.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextSecondary
+                                )
+                            }
+                            OtakuCompactButton(
+                                label = "Extensions",
+                                onClick = onOpenExtensions,
+                                primary = true
+                            )
+                        }
+                    }
+                }
+            }
+
+            // C. Continue Watching (only shown when local history exists)
+            if (continueWatching.isNotEmpty()) {
+                item(key = "continue_watching") {
+                    Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
+                        OtakuSectionHeader(
+                            title = "Continue Watching",
+                            actionLabel = "See All",
+                            onAction = { onOpenLibrary(6) },
+                            modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                        ) {
+                            items(continueWatching.take(12), key = { it.animeId }) { entry ->
+                                Box(modifier = Modifier.width(ContinuePosterWidth)) {
+                                    OtakuPosterCard(
+                                        title = entry.animeTitle,
+                                        posterUrl = entry.thumbnailUrl,
+                                        subtitle = entry.episodeName,
+                                        badge = entry.sourceName,
+                                        progressFraction = entry.progressFraction,
+                                        variant = OtakuPosterVariant.CONTINUE_WATCHING,
+                                        onClick = { onOpenHistoryDetails(entry) },
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                    OtakuIconButton(
+                                        onClick = { onResumeHistory(entry) },
+                                        icon = OtakuIcons.Play,
+                                        contentDescription = "Resume ${entry.animeTitle}",
+                                        tint = OtakuColors.TextPrimary,
+                                        containerColor = OtakuColors.Background.copy(alpha = 0.78f),
+                                        borderColor = OtakuColors.BorderStrong,
+                                        visualSize = 30.dp,
+                                        touchTargetSize = 38.dp,
+                                        iconSize = 14.dp,
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // D. Trending Now
+            item(key = "trending") {
+                DiscoveryCarouselSection(
+                    title = "Trending Now",
+                    feed = state.trendingFeed,
+                    onSeeAll = { onOpenSeeAll(AniListCatalogCategory.TRENDING) },
+                    onItemClick = onOpenAniListAnime,
+                    onRetry = onRefreshDiscovery
+                )
+            }
+
+            // E. This Season
+            item(key = "seasonal") {
+                DiscoveryCarouselSection(
+                    title = state.seasonalLabel.ifBlank { "This Season" },
+                    feed = state.seasonalFeed,
+                    onSeeAll = { onOpenSeeAll(AniListCatalogCategory.SEASONAL) },
+                    onItemClick = onOpenAniListAnime,
+                    onRetry = onRefreshDiscovery
+                )
+            }
+
+            // F. Top Rated
+            item(key = "top_rated") {
+                DiscoveryCarouselSection(
+                    title = "Top Rated",
+                    feed = state.topRatedFeed,
+                    onSeeAll = { onOpenSeeAll(AniListCatalogCategory.TOP_RATED) },
+                    onItemClick = onOpenAniListAnime,
+                    onRetry = onRefreshDiscovery
+                )
+            }
+
+            // G. Explore (two balanced, intentional cards)
+            item(key = "explore") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)
+                ) {
+                    OtakuSectionHeader(title = "Explore")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                    ) {
+                        ExploreNavCard(
+                            title = "Genres",
+                            subtitle = "Filter by one or more",
+                            onClick = { onOpenGenre(ANILIST_GENRES.first()) },
+                            modifier = Modifier.weight(1f)
+                        )
+                        ExploreNavCard(
+                            title = "Calendar",
+                            subtitle = "Next 7 days airing",
+                            onClick = onOpenAiringCalendar,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExploreNavCard(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = OtakuColors.Surface,
+        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+        border = BorderStroke(0.7.dp, OtakuColors.Border),
+        modifier = modifier.clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(OtakuMetrics.CardPadding),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = OtakuColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = OtakuColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun DiscoveryCarouselSection(
+    title: String,
+    feed: AniListFeedState,
+    onSeeAll: () -> Unit,
+    onItemClick: (AniListMedia) -> Unit,
+    onRetry: () -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
+        OtakuSectionHeader(
+            title = title,
+            actionLabel = "See All",
+            onAction = onSeeAll,
+            modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+        )
+        when {
+            feed.isLoading && feed.items.isEmpty() -> {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                    horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                ) {
+                    items(5) {
+                        OtakuPosterPlaceholder(modifier = Modifier.width(CarouselPosterWidth))
+                    }
+                }
+            }
+            feed.error != null && feed.items.isEmpty() -> {
+                OtakuErrorBanner(
+                    message = feed.error,
+                    actionLabel = "Retry",
+                    onAction = onRetry,
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                )
+            }
+            feed.items.isNotEmpty() -> {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                    horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                ) {
+                    items(feed.items, key = { it.id }) { media ->
+                        OtakuPosterCard(
+                            title = media.displayTitle,
+                            posterUrl = media.coverImageUrl,
+                            subtitle = media.scoreOutOfTen?.let { "★ ${"%.1f".format(it)}" } ?: media.format,
+                            variant = OtakuPosterVariant.STANDARD,
+                            onClick = { onItemClick(media) },
+                            modifier = Modifier.width(CarouselPosterWidth)
+                        )
+                    }
+                }
+            }
+        }
+    }
+}

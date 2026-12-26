@@ -65,6 +65,19 @@ class SourceRouter(
         }
     }
 
+    suspend fun quickSearchAnime(sourceId: String, query: String): SourceResult<List<AnimeSummary>> {
+        val provider = registry.getAnimeProvider(sourceId)
+            ?: return requestHandler.missingSourceFailure(sourceId, "quickSearchAnime", ::appendDiagnostic)
+        return requestHandler.execute(
+            descriptor = provider.descriptor,
+            operation = "quickSearchAnime",
+            resultCountOf = { it.size },
+            onDiagnostic = ::appendDiagnostic
+        ) {
+            provider.quickSearchAnime(query)
+        }
+    }
+
     suspend fun getPopularAnime(sourceId: String, page: Int = 1): SourceResult<MediaPage<AnimeSummary>> {
         val provider = registry.getAnimeProvider(sourceId)
             ?: return requestHandler.missingSourceFailure(sourceId, "getPopularAnime", ::appendDiagnostic)

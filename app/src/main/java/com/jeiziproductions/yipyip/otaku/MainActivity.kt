@@ -2,60 +2,449 @@ package com.jeiziproductions.yipyip.otaku
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Scaffold
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Modifier
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.jeiziproductions.yipyip.otaku.core.update.UpdatePreferencesStore
+import com.jeiziproductions.yipyip.otaku.core.update.UpdateRepository
+import com.jeiziproductions.yipyip.otaku.core.update.UpdateState
+import com.jeiziproductions.yipyip.otaku.core.update.UpdateViewModel
+import com.jeiziproductions.yipyip.otaku.ui.app.OtakuOverlay
+import com.jeiziproductions.yipyip.otaku.ui.app.OtakuViewModel
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuBottomNavBar
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPageHeader
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuTab
 import com.jeiziproductions.yipyip.otaku.ui.diagnostic.DiagnosticScreen
 import com.jeiziproductions.yipyip.otaku.ui.diagnostic.DiagnosticViewModel
+import com.jeiziproductions.yipyip.otaku.ui.screens.AboutOtakuScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.AiringCalendarScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.AnimeDetailsScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.BrowseResultsScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.DiscoverySeeAllScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.ExtensionsScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.GenresScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.HelpGuideScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.HomeScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.LibraryCategory
+import com.jeiziproductions.yipyip.otaku.ui.screens.LibraryCategoryScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.LibraryScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.OtakuPlayerScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.SearchScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.SettingsScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.SubtitleSettingsScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.UpdateBottomSheet
+import com.jeiziproductions.yipyip.otaku.ui.screens.YipyipScreen
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as YipyipOtakuApplication
 
         setContent {
-            val vm: DiagnosticViewModel = viewModel(
-                factory = DiagnosticViewModel.Factory(
-                    extensionManager = app.extensionManager,
-                    cloudStreamManager = app.cloudStreamRepositoryManager,
-                    router = app.sourceRouter
-                )
-            )
-            val state by vm.uiState.collectAsStateWithLifecycle()
+            OtakuTheme {
+                OtakuAppRoot(app = app)
+            }
+        }
+    }
+}
 
-            MaterialTheme(colorScheme = darkColorScheme()) {
+@Composable
+fun OtakuAppRoot(app: YipyipOtakuApplication) {
+    val vm: OtakuViewModel = viewModel(
+        factory = OtakuViewModel.Factory(
+            cloudStreamManager = app.cloudStreamRepositoryManager,
+            router = app.sourceRouter,
+            libraryStore = app.libraryStore,
+            aniListClient = app.aniListClient
+        )
+    )
+    val state by vm.uiState.collectAsStateWithLifecycle()
+
+    val updateVm: UpdateViewModel = viewModel(
+        factory = UpdateViewModel.Factory(
+            repository = remember(app.okHttpClient) { UpdateRepository(app.okHttpClient) },
+            preferencesStore = remember(app) { UpdatePreferencesStore(app) }
+        )
+    )
+    val updateState by updateVm.state.collectAsStateWithLifecycle()
+    val updateSheetVisible by updateVm.isSheetVisible.collectAsStateWithLifecycle()
+    val autoCheckUpdates by updateVm.autoCheckEnabled.collectAsStateWithLifecycle()
+    val lastCheckMs by updateVm.lastCheckMs.collectAsStateWithLifecycle()
+    val hasUpdateAvailable = updateState is UpdateState.UpdateAvailable ||
+        updateState is UpdateState.Downloading ||
+        updateState is UpdateState.DownloadFailed ||
+        updateState is UpdateState.Downloaded ||
+        updateState is UpdateState.ReadyToInstall ||
+        updateState is UpdateState.InstallPermissionRequired
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, app) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                updateVm.recheckInstallPermissionAndProceed(app)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    LaunchedEffect(app) {
+        updateVm.performAutomaticCheckIfDue(app)
+    }
+
+    val overlay = state.activeOverlay
+
+    LaunchedEffect(overlay, state.selectedTab, state.showStreamPicker, updateState) {
+        if (overlay == null && state.selectedTab == OtakuTab.HOME && !state.showStreamPicker) {
+            updateVm.tryPresentQueuedPrompt()
+        }
+    }
+
+    BackHandler(enabled = state.activeOverlay != null || state.selectedTab != OtakuTab.HOME || state.showStreamPicker) {
+        vm.navigateBack()
+    }
+
+    if (overlay == OtakuOverlay.PlayerRoute) {
+        OtakuPlayerScreen(
+            state = state,
+            okHttpClient = app.okHttpClient,
+            onSaveProgress = vm::savePlaybackProgress,
+            onSwitchStream = vm::switchActiveStream,
+            onSaveQualityPref = vm::saveAnimeQualityPref,
+            onSaveSubtitlePref = vm::saveAnimeSubtitlePref,
+            onSaveSubtitleOffset = vm::saveSubtitleOffset,
+            onUpdateSubtitleAppearance = vm::updateSubtitleAppearance,
+            onSelectEpisode = vm::playEpisodeDirect,
+            onBack = { vm.navigateBack() }
+        )
+        return
+    }
+
+    if (overlay == OtakuOverlay.DiagnosticsRoute) {
+        val diagVm: DiagnosticViewModel = viewModel(
+            factory = DiagnosticViewModel.Factory(
+                extensionManager = app.extensionManager,
+                cloudStreamManager = app.cloudStreamRepositoryManager,
+                router = app.sourceRouter
+            )
+        )
+        val diagState by diagVm.uiState.collectAsStateWithLifecycle()
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(OtakuColors.Background)
+        ) {
+            OtakuPageHeader(
+                title = "Developer Diagnostics",
+                onBack = { vm.navigateBack() },
+                backContentDescription = "Back to Settings"
+            )
+            Box(modifier = Modifier.weight(1f)) {
                 DiagnosticScreen(
-                    state = state,
+                    state = diagState,
                     okHttpClient = app.okHttpClient,
-                    onScanExtensions = vm::scanExtensions,
-                    onApproveAndLoad = vm::approveAndLoadExtension,
-                    onUnload = vm::unloadExtension,
-                    onCloudStreamRepoUrlChange = vm::updateCloudStreamRepoUrl,
-                    onAddCloudStreamRepo = vm::addCloudStreamRepo,
-                    onDownloadCloudStreamPlugin = vm::downloadCloudStreamPlugin,
-                    onApproveAndLoadCloudStreamPlugin = vm::approveAndLoadCloudStreamPlugin,
-                    onUnloadCloudStreamPlugin = vm::unloadCloudStreamPlugin,
-                    onRemoveCloudStreamPlugin = vm::removeCloudStreamPlugin,
-                    onSelectSource = vm::selectSource,
-                    onSearchQueryChange = vm::updateSearchQuery,
-                    onSearch = vm::runSearch,
-                    onLoadPopular = vm::loadPopular,
-                    onLoadLatest = vm::loadLatest,
-                    onOpenAnime = vm::openAnime,
-                    onLoadEpisodes = vm::loadEpisodes,
-                    onResolveEpisode = vm::resolveEpisode,
-                    onPlayStream = vm::togglePlayer,
-                    onMedia3State = vm::onMedia3State,
-                    onOpenManga = vm::openManga,
-                    onLoadChapters = vm::loadChapters,
-                    onLoadPages = vm::loadPages,
-                    onMangaImageState = vm::onMangaImageState,
-                    onClearDiagnostics = vm::clearDiagnostics
+                    onScanExtensions = diagVm::scanExtensions,
+                    onApproveAndLoad = diagVm::approveAndLoadExtension,
+                    onUnload = diagVm::unloadExtension,
+                    onCloudStreamRepoUrlChange = diagVm::updateCloudStreamRepoUrl,
+                    onAddCloudStreamRepo = diagVm::addCloudStreamRepo,
+                    onDownloadCloudStreamPlugin = diagVm::downloadCloudStreamPlugin,
+                    onApproveAndLoadCloudStreamPlugin = diagVm::approveAndLoadCloudStreamPlugin,
+                    onUnloadCloudStreamPlugin = diagVm::unloadCloudStreamPlugin,
+                    onRemoveCloudStreamPlugin = diagVm::removeCloudStreamPlugin,
+                    onSelectSource = diagVm::selectSource,
+                    onSearchQueryChange = diagVm::updateSearchQuery,
+                    onSearch = diagVm::runSearch,
+                    onLoadPopular = diagVm::loadPopular,
+                    onLoadLatest = diagVm::loadLatest,
+                    onOpenAnime = diagVm::openAnime,
+                    onLoadEpisodes = diagVm::loadEpisodes,
+                    onResolveEpisode = diagVm::resolveEpisode,
+                    onPlayStream = diagVm::togglePlayer,
+                    onMedia3State = diagVm::onMedia3State,
+                    onOpenManga = diagVm::openManga,
+                    onLoadChapters = diagVm::loadChapters,
+                    onLoadPages = diagVm::loadPages,
+                    onMangaImageState = diagVm::onMangaImageState,
+                    onClearDiagnostics = diagVm::clearDiagnostics
                 )
             }
         }
+        return
+    }
+
+    if (overlay == OtakuOverlay.BrowseResultsRoute) {
+        BrowseResultsScreen(
+            state = state,
+            onBack = { vm.navigateBack() },
+            onOpenAnime = { anime, sourceName -> vm.openAnime(anime, sourceNameHint = sourceName) },
+            onLoadMore = vm::loadMoreBrowse
+        )
+        return
+    }
+
+    if (overlay == OtakuOverlay.DiscoverySeeAllRoute) {
+        DiscoverySeeAllScreen(
+            state = state,
+            onBack = { vm.navigateBack() },
+            onOpenAniListAnime = vm::openAniListAnime,
+            onLoadMore = { vm.loadMoreSeeAll(reset = false) },
+            onRetry = { vm.loadMoreSeeAll(reset = true) }
+        )
+        return
+    }
+
+    if (overlay == OtakuOverlay.GenresRoute) {
+        GenresScreen(
+            state = state,
+            onBack = { vm.navigateBack() },
+            onApplyGenreFilters = vm::applyGenreFilters,
+            onOpenAniListAnime = vm::openAniListAnime,
+            onLoadMore = vm::loadMoreGenre
+        )
+        return
+    }
+
+    if (overlay == OtakuOverlay.AiringCalendarRoute) {
+        AiringCalendarScreen(
+            state = state,
+            onBack = { vm.navigateBack() },
+            onRefresh = vm::loadAiringCalendar,
+            onOpenAniListAnime = vm::openAniListAnime
+        )
+        return
+    }
+
+    if (overlay == OtakuOverlay.LibraryCategoryRoute) {
+        LibraryCategoryScreen(
+            category = state.selectedLibraryCategory,
+            state = state,
+            onBack = { vm.navigateBack() },
+            onOpenSaved = { entry ->
+                vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
+            },
+            onOpenHistoryDetails = { entry ->
+                vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
+            },
+            onClearHistory = vm::clearWatchHistory
+        )
+        return
+    }
+
+    if (overlay == OtakuOverlay.ExtensionsRoute) {
+        ExtensionsScreen(
+            state = state,
+            onRepoUrlChange = vm::updateRepoUrlInput,
+            onAddRepo = vm::addRepository,
+            onRefreshRepo = vm::refreshRepository,
+            onDownload = vm::downloadPlugin,
+            onInstallAndLoad = vm::installAndLoadPlugin,
+            onApproveAndLoad = vm::approveAndLoadPlugin,
+            onUnload = vm::unloadPlugin,
+            onRemove = vm::removePlugin,
+            onBack = { vm.navigateBack() }
+        )
+        return
+    }
+
+    if (overlay == OtakuOverlay.SettingsRoute) {
+        SettingsScreen(
+            state = state,
+            autoCheckUpdates = autoCheckUpdates,
+            hasUpdateAvailable = hasUpdateAvailable,
+            onSetAutoCheckUpdates = updateVm::setAutoCheckEnabled,
+            onCheckForUpdates = { updateVm.checkForUpdates(app, manual = true) },
+            onBack = { vm.navigateBack() },
+            onUpdatePlayerPrefs = vm::updatePlayerPreferences,
+            onOpenSubtitleSettings = vm::openSubtitleSettings,
+            onOpenExtensions = vm::openExtensions,
+            onRestoreActiveExtensions = vm::restoreActiveExtensions,
+            onOpenLibrary = { vm.selectTab(OtakuTab.LIBRARY) },
+            onOpenHelp = vm::openHelp,
+            onOpenAbout = vm::openAbout,
+            onOpenDiagnostics = vm::openDiagnostics,
+            onDisableDeveloperMode = { vm.setDeveloperModeEnabled(false) },
+            onClearSearchHistory = vm::clearSearchHistory,
+            onClearWatchHistory = vm::clearWatchHistory,
+            onClearMetadataCache = vm::clearMetadataCache
+        )
+        if (updateSheetVisible) {
+            UpdateBottomSheet(
+                state = updateState,
+                lastCheckMs = lastCheckMs,
+                onCheckAgain = { updateVm.checkForUpdates(app, manual = true) },
+                onStartDownload = { updateVm.startDownload(app) },
+                onCancelDownload = { updateVm.cancelDownload(app) },
+                onInstallUpdate = { updateVm.installUpdate(app) },
+                onOpenUnknownSourcesSettings = { updateVm.openUnknownSourcesSettings(app) },
+                onRecheckPermission = { updateVm.recheckInstallPermissionAndProceed(app) },
+                onDismiss = updateVm::dismissSheet
+            )
+        }
+        return
+    }
+
+    if (overlay == OtakuOverlay.SubtitleSettingsRoute) {
+        SubtitleSettingsScreen(
+            prefs = state.playerPrefs.subtitleAppearance,
+            onUpdatePrefs = vm::updateSubtitleAppearance,
+            onBack = { vm.navigateBack() }
+        )
+        return
+    }
+
+    if (overlay == OtakuOverlay.AboutRoute) {
+        AboutOtakuScreen(
+            developerModeEnabled = state.playerPrefs.developerModeEnabled,
+            onEnableDeveloperMode = { vm.setDeveloperModeEnabled(true) },
+            onBack = { vm.navigateBack() }
+        )
+        return
+    }
+
+    if (overlay is OtakuOverlay.HelpRoute) {
+        HelpGuideScreen(
+            topic = overlay.topic,
+            onOpenExtensions = vm::openExtensions,
+            onBack = { vm.navigateBack() }
+        )
+        return
+    }
+
+    if (overlay == OtakuOverlay.AnimeDetailsRoute) {
+        AnimeDetailsScreen(
+            state = state,
+            onBack = { vm.navigateBack() },
+            onSetLibraryStatus = vm::setLibraryStatusForCurrentAnime,
+            onClearLibraryStatus = vm::clearLibraryStatusForCurrentAnime,
+            onToggleFavorite = vm::toggleFavoriteCurrentAnime,
+            onOpenCorrectMatch = vm::openCorrectMatchSheet,
+            onDismissCorrectMatch = vm::dismissCorrectMatchSheet,
+            onSearchCorrectMatch = vm::searchAniListMatches,
+            onSelectCorrectMatch = vm::applyAniListMatch,
+            onOpenFindSources = vm::openFindSources,
+            onUpdateFindSourceQuery = vm::updateFindSourceQuery,
+            onClearSourceAndRetryAutoMatch = vm::clearSourceAndRetryAutoMatch,
+            onDismissFindSources = vm::dismissFindSourcesSheet,
+            onSelectFoundSource = vm::selectFoundProviderSource,
+            onOpenSourceSwitcher = vm::openSourceSwitcher,
+            onDismissSourceSwitcher = vm::dismissSourceSwitcher,
+            onSearchAlternateSource = vm::searchAlternateSource,
+            onSelectAlternateSourceMatch = vm::selectAlternateSourceMatch,
+            onOpenRecommendation = { rec, sourceName -> vm.openAnime(rec, sourceNameHint = sourceName) },
+            onSelectEpisode = { ep, dub, season ->
+                vm.resolveEpisode(ep, dubFilter = dub, seasonFilter = season)
+            },
+            onRetryEpisodes = vm::retryLoadEpisodes,
+            onLoadExtension = vm::loadExtensionForCurrentAnime,
+            onOpenExtensions = vm::openExtensionsFromDetails,
+            onSelectStream = vm::startPlayback,
+            onSetDefaultServer = vm::setPreferredServerHost,
+            onDismissStreamPicker = vm::dismissStreamPicker
+        )
+        return
+    }
+
+    Scaffold(
+        containerColor = OtakuColors.Background,
+        bottomBar = {
+            OtakuBottomNavBar(
+                selectedTab = state.selectedTab,
+                onSelectTab = vm::selectTab
+            )
+        }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(bottom = innerPadding.calculateBottomPadding())
+        ) {
+            Crossfade(targetState = state.selectedTab, label = "otaku_tab_transition") { tab ->
+                when (tab) {
+                    OtakuTab.HOME -> HomeScreen(
+                        state = state,
+                        onOpenSearch = { vm.selectTab(OtakuTab.SEARCH) },
+                        onOpenLibrary = { _ -> vm.openLibraryCategory(LibraryCategory.HISTORY) },
+                        onOpenExtensions = vm::openExtensions,
+                        onResumeHistory = vm::resumeHistoryEntry,
+                        onOpenHistoryDetails = { entry ->
+                            vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
+                        },
+                        onOpenAniListAnime = vm::openAniListAnime,
+                        onOpenSeeAll = vm::openSeeAll,
+                        onOpenGenre = vm::openGenres,
+                        onOpenAiringCalendar = vm::openAiringCalendar,
+                        onRefreshDiscovery = vm::refreshDiscovery
+                    )
+                    OtakuTab.SEARCH -> SearchScreen(
+                        state = state,
+                        onQueryChange = vm::updateSearchQuery,
+                        onSearch = vm::runSearch,
+                        onOpenBrowseGroup = vm::openBrowseForProvider,
+                        onOpenAnime = { anime, sourceName -> vm.openAnime(anime, sourceNameHint = sourceName) },
+                        onRemoveHistoryItem = vm::removeSearchHistoryItem,
+                        onClearHistory = vm::clearSearchHistory,
+                        onOpenExtensions = vm::openExtensions
+                    )
+                    OtakuTab.LIBRARY -> LibraryScreen(
+                        state = state,
+                        onOpenSearch = { vm.selectTab(OtakuTab.SEARCH) },
+                        onOpenCategory = vm::openLibraryCategory,
+                        onOpenSaved = { entry ->
+                            vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
+                        },
+                        onOpenHistoryDetails = { entry ->
+                            vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
+                        }
+                    )
+                    OtakuTab.YIPYIP -> YipyipScreen(
+                        state = state,
+                        hasUpdateAvailable = hasUpdateAvailable,
+                        onOpenLibrary = { vm.selectTab(OtakuTab.LIBRARY) },
+                        onOpenWatchHistory = { vm.openLibraryCategory(LibraryCategory.HISTORY) },
+                        onOpenExtensions = vm::openExtensions,
+                        onOpenSettings = vm::openSettings,
+                        onOpenUpdates = { updateVm.openUpdateSheet(app) },
+                        onOpenHelp = { vm.openHelp(com.jeiziproductions.yipyip.otaku.ui.screens.HelpTopic.GETTING_STARTED) },
+                        onOpenAbout = vm::openAbout
+                    )
+                }
+            }
+        }
+    }
+
+    if (updateSheetVisible) {
+        UpdateBottomSheet(
+            state = updateState,
+            lastCheckMs = lastCheckMs,
+            onCheckAgain = { updateVm.checkForUpdates(app, manual = true) },
+            onStartDownload = { updateVm.startDownload(app) },
+            onCancelDownload = { updateVm.cancelDownload(app) },
+            onInstallUpdate = { updateVm.installUpdate(app) },
+            onOpenUnknownSourcesSettings = { updateVm.openUnknownSourcesSettings(app) },
+            onRecheckPermission = { updateVm.recheckInstallPermissionAndProceed(app) },
+            onDismiss = updateVm::dismissSheet
+        )
     }
 }

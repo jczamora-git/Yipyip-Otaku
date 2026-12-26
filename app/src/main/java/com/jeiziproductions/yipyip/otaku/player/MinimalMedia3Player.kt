@@ -49,7 +49,7 @@ fun MinimalMedia3Player(
     var statusText by remember(candidate.url) { mutableStateOf("Preparing...") }
     var errorText by remember(candidate.url) { mutableStateOf<String?>(null) }
 
-    val exoPlayer = remember(candidate.url) {
+    val exoPlayer = remember(candidate.url, candidate.headers, candidate.subtitles) {
         val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient).apply {
             if (candidate.headers.isNotEmpty()) {
                 setDefaultRequestProperties(candidate.headers)
@@ -57,10 +57,16 @@ fun MinimalMedia3Player(
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
 
+        val lowerPath = candidate.url.lowercase().substringBefore('?')
         val mimeType = when (candidate.streamType) {
             StreamType.HLS -> MimeTypes.APPLICATION_M3U8
             StreamType.DASH -> MimeTypes.APPLICATION_MPD
-            StreamType.PROGRESSIVE -> MimeTypes.VIDEO_MP4
+            StreamType.PROGRESSIVE -> when {
+                lowerPath.endsWith(".webm") -> MimeTypes.VIDEO_WEBM
+                lowerPath.endsWith(".mkv") -> MimeTypes.VIDEO_MATROSKA
+                lowerPath.endsWith(".mp4") -> MimeTypes.VIDEO_MP4
+                else -> null
+            }
             StreamType.UNKNOWN -> null
         }
 
@@ -71,9 +77,17 @@ fun MinimalMedia3Player(
                 if (candidate.subtitles.isNotEmpty()) {
                     setSubtitleConfigurations(
                         candidate.subtitles.map { sub ->
+                            val subPath = sub.url.lowercase().substringBefore('?')
+                            val subMime = when {
+                                subPath.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+                                subPath.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+                                subPath.endsWith(".ass") || subPath.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+                                else -> null
+                            }
                             MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
                                 .setLanguage(sub.language)
                                 .setLabel(sub.language)
+                                .apply { if (subMime != null) setMimeType(subMime) }
                                 .build()
                         }
                     )

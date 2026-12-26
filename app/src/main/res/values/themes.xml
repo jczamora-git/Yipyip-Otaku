@@ -4,5 +4,5 @@
         <item name="android:statusBarColor">@color/otaku_background</item>
         <item name="android:navigationBarColor">@color/otaku_background</item>
     </style>
-    <color name="otaku_background">#101114</color>
+    <color name="otaku_background">#000000</color>
 </resources>

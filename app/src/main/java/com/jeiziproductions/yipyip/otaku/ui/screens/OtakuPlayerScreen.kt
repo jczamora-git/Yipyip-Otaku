@@ -1,0 +1,1200 @@
+/*
+ * Yipyip Otaku Media3 Player
+ * Controls, gesture handling, and seekbar ported/adapted from the local Yipyip (`jeizi-ytprem`)
+ * player implementation (`PlayerScreen.kt`, `PlayerGestureController.kt`, `PlayerComponents.kt`).
+ * Consumes CloudStream-resolved `StreamCandidate` objects directly without coupling to plugins.
+ */
+package com.jeiziproductions.yipyip.otaku.ui.screens
+
+import android.app.Activity
+import android.content.pm.ActivityInfo
+import android.net.Uri
+import android.view.View
+import android.view.ViewGroup
+import android.view.WindowManager
+import android.widget.FrameLayout
+import androidx.activity.compose.BackHandler
+import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import com.jeiziproductions.yipyip.otaku.R
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.C
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
+import androidx.media3.common.text.Cue
+import androidx.media3.common.text.CueGroup
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.PlayerView
+import androidx.media3.ui.SubtitleView
+import com.jeiziproductions.yipyip.otaku.core.library.SubtitleAppearancePrefs
+import com.jeiziproductions.yipyip.otaku.core.model.StreamCandidate
+import com.jeiziproductions.yipyip.otaku.core.model.StreamType
+import com.jeiziproductions.yipyip.otaku.core.model.SubtitleTrack
+import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuBadge
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuTextButton
+import com.jeiziproductions.yipyip.otaku.ui.components.formatDurationMs
+import com.jeiziproductions.yipyip.otaku.ui.player.OtakuAudioTrackOption
+import com.jeiziproductions.yipyip.otaku.ui.player.OtakuCinematicSeekBar
+import com.jeiziproductions.yipyip.otaku.ui.player.OtakuGestureMode
+import com.jeiziproductions.yipyip.otaku.ui.player.OtakuPlaybackSettingsOverlay
+import com.jeiziproductions.yipyip.otaku.ui.player.OtakuPlayerHardwareControls
+import com.jeiziproductions.yipyip.otaku.ui.player.OtakuPreciseSeekOverlay
+import com.jeiziproductions.yipyip.otaku.ui.player.OtakuUpNextDrawer
+import com.jeiziproductions.yipyip.otaku.ui.player.OtakuVerticalGestureIndicator
+import com.jeiziproductions.yipyip.otaku.ui.player.SubtitleAppearanceHelper
+import com.jeiziproductions.yipyip.otaku.ui.player.SubtitleAppearanceOverlay
+import com.jeiziproductions.yipyip.otaku.ui.player.SubtitleSyncHelper
+import com.jeiziproductions.yipyip.otaku.ui.stream.StreamGrouping
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import okhttp3.OkHttpClient
+
+private const val SEEK_DELTA_MS = 10_000L
+private const val SKIP_OP_FALLBACK_MS = 95_000L
+private const val SKIP_OP_WINDOW_MS = 5 * 60_000L
+private const val DOUBLE_TAP_WINDOW_MS = 270L
+
+@OptIn(UnstableApi::class)
+@Composable
+fun OtakuPlayerScreen(
+    state: OtakuAppState,
+    okHttpClient: OkHttpClient,
+    onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit,
+    onSwitchStream: (stream: StreamCandidate, currentPositionMs: Long) -> Unit,
+    onSaveQualityPref: (StreamCandidate) -> Unit,
+    onSaveSubtitlePref: (language: String?, enabled: Boolean) -> Unit,
+    onSaveSubtitleOffset: (episodeId: String, language: String, offsetMs: Long) -> Unit = { _, _, _ -> },
+    onUpdateSubtitleAppearance: (SubtitleAppearancePrefs) -> Unit = {},
+    onSelectEpisode: (com.jeiziproductions.yipyip.otaku.core.model.AnimeEpisode) -> Unit,
+    onBack: () -> Unit
+) {
+    val context = LocalContext.current
+    val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
+    val density = LocalDensity.current
+    val stream = state.activeStream ?: return
+    val episode = state.activeEpisode
+    val anime = state.currentAnime
+    val upNextList = state.upNextEpisodes
+    val activeVariantLabel = state.activeDubFilter ?: episode?.dubStatus
+    val animePrefs = state.currentAnimePlaybackPrefs
+
+    val currentIndex = remember(upNextList, episode) {
+        if (episode == null) -1 else upNextList.indexOfFirst { it.id == episode.id }
+    }
+    val hasNextEpisode = currentIndex >= 0 && currentIndex + 1 < upNextList.size
+
+    // Deduplicated valid subtitles grouped by readable language
+    val validSubtitles = remember(stream.subtitles) {
+        stream.subtitles
+            .filter { it.url.isNotBlank() && it.language.isNotBlank() }
+            .distinctBy { "${it.language.lowercase()}|${it.url}" }
+    }
+
+    var controlsVisible by remember { mutableStateOf(true) }
+    var isLocked by remember { mutableStateOf(false) }
+    var isPlaying by remember { mutableStateOf(true) }
+    var isBuffering by remember { mutableStateOf(true) }
+    var playerError by remember(stream.url) { mutableStateOf<String?>(null) }
+    var currentPositionMs by remember { mutableLongStateOf(state.resumePositionMs) }
+    var bufferedPositionMs by remember { mutableLongStateOf(0L) }
+    var durationMs by remember { mutableLongStateOf(0L) }
+    var isSeeking by remember { mutableStateOf(false) }
+    var playbackSpeed by remember { mutableFloatStateOf(state.playerPrefs.defaultSpeed) }
+    // Automatically open anime playback in landscape (restored cleanly on exit).
+    var isLandscape by rememberSaveable { mutableStateOf(true) }
+    var isZoomFill by remember { mutableStateOf(false) }
+    // Apply per-anime saved subtitle preference when loading a new episode/stream
+    var selectedSubtitleUrl by remember(stream.url, animePrefs.subtitlesEnabled, animePrefs.preferredSubtitleLang) {
+        val initial = when {
+            animePrefs.subtitlesEnabled == false -> null
+            !animePrefs.preferredSubtitleLang.isNullOrBlank() -> {
+                val target = normalizeSubtitleLanguage(animePrefs.preferredSubtitleLang)
+                validSubtitles.firstOrNull {
+                    it.language.equals(animePrefs.preferredSubtitleLang, ignoreCase = true) ||
+                        normalizeSubtitleLanguage(it.language).equals(target, ignoreCase = true)
+                }?.url
+            }
+            else -> null
+        }
+        mutableStateOf(initial)
+    }
+    var skipOpUsedForEpisode by remember(episode?.id) { mutableStateOf(false) }
+    var audioTrackOptions by remember(stream.url) { mutableStateOf<List<OtakuAudioTrackOption>>(emptyList()) }
+    var selectedAudioId by remember(stream.url) { mutableStateOf<String?>(null) }
+
+    var showSettingsOverlay by remember { mutableStateOf(false) }
+    var showSubtitleAppearance by remember { mutableStateOf(false) }
+    var showUpNextDrawer by remember { mutableStateOf(false) }
+    val subtitleAppearance = state.playerPrefs.subtitleAppearance
+    var currentRawCues by remember(stream.url) { mutableStateOf<List<Cue>>(emptyList()) }
+    var videoAspectRatio by remember(stream.url) { mutableFloatStateOf(0f) }
+
+    val progressByEpisodeId = remember(state.watchHistory) {
+        state.watchHistory.associate { it.episodeId to it.progressFraction }
+    }
+
+    BackHandler(enabled = showSubtitleAppearance || showSettingsOverlay || showUpNextDrawer) {
+        when {
+            showSubtitleAppearance -> showSubtitleAppearance = false
+            showSettingsOverlay -> showSettingsOverlay = false
+            showUpNextDrawer -> showUpNextDrawer = false
+        }
+    }
+
+    // Gesture visual state (ported from original Yipyip PlayerGestureController)
+    var viewportWidthPx by remember { mutableFloatStateOf(1f) }
+    var viewportHeightPx by remember { mutableFloatStateOf(1f) }
+    var activeGesture by remember { mutableStateOf(OtakuGestureMode.IDLE) }
+    var gestureFraction by remember { mutableFloatStateOf(0.5f) }
+    var preciseSeekTargetMs by remember { mutableLongStateOf(0L) }
+    var preciseSeekDeltaMs by remember { mutableLongStateOf(0L) }
+    var doubleTapFeedback by remember { mutableStateOf<String?>(null) }
+    var lastTapMs by remember { mutableLongStateOf(0L) }
+    var lastTapX by remember { mutableFloatStateOf(0f) }
+
+    val originalBrightness = remember(activity) {
+        activity?.window?.attributes?.screenBrightness
+    }
+
+    // Keep screen awake, manage immersive system bars in landscape, restore on exit
+    DisposableEffect(activity) {
+        val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            OtakuPlayerHardwareControls.restoreWindowBrightness(activity, originalBrightness)
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            activity?.requestedOrientation = originalOrientation
+            activity?.window?.let { win ->
+                val controller = WindowCompat.getInsetsController(win, win.decorView)
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    LaunchedEffect(isLandscape, activity) {
+        activity?.requestedOrientation = if (isLandscape) {
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        } else {
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        }
+        activity?.window?.let { win ->
+            val controller = WindowCompat.getInsetsController(win, win.decorView)
+            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            if (isLandscape) {
+                controller.hide(WindowInsetsCompat.Type.systemBars())
+            } else {
+                controller.show(WindowInsetsCompat.Type.systemBars())
+            }
+        }
+    }
+
+    val exoPlayer = remember(stream.url, stream.headers, validSubtitles) {
+        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient).apply {
+            if (stream.headers.isNotEmpty()) {
+                setDefaultRequestProperties(stream.headers)
+            }
+        }
+        val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
+        val lowerPath = stream.url.lowercase().substringBefore('?')
+        val mimeType = when (stream.streamType) {
+            StreamType.HLS -> MimeTypes.APPLICATION_M3U8
+            StreamType.DASH -> MimeTypes.APPLICATION_MPD
+            StreamType.PROGRESSIVE -> when {
+                lowerPath.endsWith(".webm") -> MimeTypes.VIDEO_WEBM
+                lowerPath.endsWith(".mkv") -> MimeTypes.VIDEO_MATROSKA
+                lowerPath.endsWith(".mp4") -> MimeTypes.VIDEO_MP4
+                else -> null
+            }
+            StreamType.UNKNOWN -> null
+        }
+
+        val mediaItemBuilder = MediaItem.Builder()
+            .setUri(Uri.parse(stream.url))
+            .apply {
+                if (mimeType != null) setMimeType(mimeType)
+                if (validSubtitles.isNotEmpty()) {
+                    setSubtitleConfigurations(
+                        validSubtitles.map { sub ->
+                            val subPath = sub.url.lowercase().substringBefore('?')
+                            val subMime = when {
+                                subPath.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+                                subPath.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+                                subPath.endsWith(".ass") || subPath.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+                                else -> null
+                            }
+                            MediaItem.SubtitleConfiguration.Builder(Uri.parse(sub.url))
+                                .setLanguage(sub.language)
+                                .setLabel(sub.language)
+                                .apply { if (subMime != null) setMimeType(subMime) }
+                                .build()
+                        }
+                    )
+                }
+            }
+
+        ExoPlayer.Builder(context)
+            .setMediaSourceFactory(mediaSourceFactory)
+            .build()
+            .apply {
+                setMediaItem(mediaItemBuilder.build())
+                setPlaybackSpeed(playbackSpeed)
+                if (state.resumePositionMs > 0L) {
+                    seekTo(state.resumePositionMs)
+                }
+                prepare()
+                playWhenReady = true
+            }
+    }
+
+    LaunchedEffect(playbackSpeed, exoPlayer) {
+        exoPlayer.setPlaybackSpeed(playbackSpeed)
+    }
+
+    LaunchedEffect(selectedSubtitleUrl, exoPlayer) {
+        val builder = exoPlayer.trackSelectionParameters.buildUpon()
+        if (selectedSubtitleUrl == null) {
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            val lang = validSubtitles.firstOrNull { it.url == selectedSubtitleUrl }?.language
+            builder.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            if (!lang.isNullOrBlank()) {
+                builder.setPreferredTextLanguage(lang)
+            }
+        }
+        exoPlayer.trackSelectionParameters = builder.build()
+    }
+
+    DisposableEffect(exoPlayer, lifecycleOwner) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) {
+                isPlaying = playing
+                if (!playing) {
+                    onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                }
+            }
+
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isBuffering = playbackState == Player.STATE_BUFFERING
+                if (playbackState == Player.STATE_READY) {
+                    playerError = null
+                    durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                } else if (playbackState == Player.STATE_ENDED) {
+                    onSaveProgress(exoPlayer.duration.coerceAtLeast(0L), exoPlayer.duration.coerceAtLeast(0L))
+                    if (state.playerPrefs.autoPlayNext && hasNextEpisode) {
+                        onSelectEpisode(upNextList[currentIndex + 1])
+                    }
+                }
+            }
+
+            override fun onTracksChanged(tracks: Tracks) {
+                val options = mutableListOf<OtakuAudioTrackOption>()
+                tracks.groups.forEachIndexed { gIdx, group ->
+                    if (group.type == C.TRACK_TYPE_AUDIO) {
+                        for (tIdx in 0 until group.length) {
+                            val format = group.getTrackFormat(tIdx)
+                            val lang = format.language?.takeIf { it.isNotBlank() && it != "und" }
+                            val displayLang = lang?.let { normalizeSubtitleLanguage(it) }
+                            val label = format.label?.takeIf { it.isNotBlank() }
+                                ?: displayLang
+                                ?: "Track ${options.size + 1}"
+                            val channels = if (format.channelCount > 0) "${format.channelCount}ch" else null
+                            options += OtakuAudioTrackOption(
+                                id = "g${gIdx}_t$tIdx",
+                                label = label,
+                                subtitle = listOfNotNull(channels, format.codecs).joinToString(" · ").takeIf { it.isNotBlank() },
+                                language = lang,
+                                isDefault = group.isTrackSelected(tIdx)
+                            )
+                        }
+                    }
+                }
+                audioTrackOptions = options
+                if (selectedAudioId == null) {
+                    selectedAudioId = options.firstOrNull { it.isDefault }?.id
+                }
+            }
+
+            override fun onCues(cueGroup: CueGroup) {
+                currentRawCues = cueGroup.cues
+            }
+
+            override fun onVideoSizeChanged(videoSize: VideoSize) {
+                if (videoSize.width > 0 && videoSize.height > 0) {
+                    val par = if (videoSize.pixelWidthHeightRatio > 0f) videoSize.pixelWidthHeightRatio else 1f
+                    videoAspectRatio = (videoSize.width.toFloat() * par) / videoSize.height.toFloat()
+                }
+            }
+
+            override fun onPlayerError(error: PlaybackException) {
+                isBuffering = false
+                playerError = "${error.errorCodeName}: ${error.message ?: "Playback failed"}"
+            }
+        }
+        exoPlayer.addListener(listener)
+
+        val lifecycleObserver = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                exoPlayer.pause()
+                onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
+
+        onDispose {
+            onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
+            exoPlayer.removeListener(listener)
+            exoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(exoPlayer) {
+        var tick = 0
+        while (true) {
+            if (!isSeeking && activeGesture != OtakuGestureMode.PRECISE_SEEK) {
+                currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
+                durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                // Re-enable manual Skip OP if user rewinds back near the beginning
+                if (skipOpUsedForEpisode && currentPositionMs < 15_000L) {
+                    skipOpUsedForEpisode = false
+                }
+            }
+            tick++
+            if (tick % 10 == 0 && exoPlayer.isPlaying) {
+                onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            }
+            delay(450L)
+        }
+    }
+
+    LaunchedEffect(controlsVisible, isPlaying, isLocked, showSettingsOverlay, showSubtitleAppearance, showUpNextDrawer) {
+        if (controlsVisible && isPlaying && !isLocked && !showSettingsOverlay && !showSubtitleAppearance && !showUpNextDrawer) {
+            delay(3500L)
+            controlsVisible = false
+        }
+    }
+
+    LaunchedEffect(doubleTapFeedback) {
+        if (doubleTapFeedback != null) {
+            delay(650L)
+            doubleTapFeedback = null
+        }
+    }
+
+    val latestLocked by rememberUpdatedState(isLocked)
+    val latestOverlayOpen by rememberUpdatedState(showSettingsOverlay || showSubtitleAppearance || showUpNextDrawer)
+    val latestDuration by rememberUpdatedState(durationMs)
+    val touchSlopPx = remember(density) { with(density) { 12.dp.toPx() } }
+    val edgeGuardPx = remember(density) { with(density) { 28.dp.toPx() } }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .onSizeChanged {
+                viewportWidthPx = it.width.toFloat().coerceAtLeast(1f)
+                viewportHeightPx = it.height.toFloat().coerceAtLeast(1f)
+            }
+            .pointerInput(exoPlayer, activity) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val startX = down.position.x
+                    val startY = down.position.y
+                    // Avoid fighting Android edge back/home gestures
+                    val nearEdge = startX < edgeGuardPx || startX > viewportWidthPx - edgeGuardPx
+                    var mode = OtakuGestureMode.PENDING
+                    var originBrightness = OtakuPlayerHardwareControls.readEffectiveBrightness(activity)
+                    val (startVol, maxVol) = OtakuPlayerHardwareControls.readVolumeState(context)
+                    var originPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                    var moved = false
+
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            if (mode == OtakuGestureMode.PRECISE_SEEK && latestDuration > 0L) {
+                                exoPlayer.seekTo(preciseSeekTargetMs)
+                                currentPositionMs = preciseSeekTargetMs
+                            } else if (!moved && mode == OtakuGestureMode.PENDING) {
+                                val now = System.currentTimeMillis()
+                                if (!latestLocked &&
+                                    (now - lastTapMs) <= DOUBLE_TAP_WINDOW_MS &&
+                                    abs(startX - lastTapX) < viewportWidthPx * 0.4f
+                                ) {
+                                    // Double tap left = rewind 10s, right = forward 10s
+                                    if (startX < viewportWidthPx * 0.5f) {
+                                        exoPlayer.seekTo((exoPlayer.currentPosition - SEEK_DELTA_MS).coerceAtLeast(0L))
+                                        doubleTapFeedback = "-10s"
+                                    } else {
+                                        val target = exoPlayer.currentPosition + SEEK_DELTA_MS
+                                        exoPlayer.seekTo(if (latestDuration > 0L) target.coerceAtMost(latestDuration) else target)
+                                        doubleTapFeedback = "+10s"
+                                    }
+                                    lastTapMs = 0L
+                                } else {
+                                    controlsVisible = !controlsVisible
+                                    lastTapMs = now
+                                    lastTapX = startX
+                                }
+                            }
+                            activeGesture = OtakuGestureMode.IDLE
+                            break
+                        }
+
+                        if (latestLocked || latestOverlayOpen || nearEdge) continue
+
+                        val dx = change.position.x - startX
+                        val dy = change.position.y - startY
+                        if (mode == OtakuGestureMode.PENDING && (abs(dx) > touchSlopPx || abs(dy) > touchSlopPx)) {
+                            moved = true
+                            mode = if (abs(dx) > abs(dy) * 1.25f) {
+                                originPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                OtakuGestureMode.PRECISE_SEEK
+                            } else if (startX < viewportWidthPx * 0.5f) {
+                                originBrightness = OtakuPlayerHardwareControls.readEffectiveBrightness(activity)
+                                OtakuGestureMode.VERTICAL_BRIGHTNESS
+                            } else {
+                                OtakuGestureMode.VERTICAL_VOLUME
+                            }
+                            activeGesture = mode
+                        }
+
+                        when (mode) {
+                            OtakuGestureMode.PRECISE_SEEK -> {
+                                change.consume()
+                                val target = OtakuPlayerHardwareControls.computePreciseSeekTarget(
+                                    originPositionMs = originPosMs,
+                                    durationMs = latestDuration,
+                                    deltaXPx = dx,
+                                    containerWidthPx = viewportWidthPx
+                                )
+                                preciseSeekTargetMs = target
+                                preciseSeekDeltaMs = target - originPosMs
+                                currentPositionMs = target
+                            }
+                            OtakuGestureMode.VERTICAL_BRIGHTNESS -> {
+                                change.consume()
+                                val deltaFraction = (-dy / (viewportHeightPx * 0.65f))
+                                val next = (originBrightness + deltaFraction).coerceIn(
+                                    OtakuPlayerHardwareControls.MIN_BRIGHTNESS,
+                                    OtakuPlayerHardwareControls.MAX_BRIGHTNESS
+                                )
+                                gestureFraction = next
+                                OtakuPlayerHardwareControls.applyWindowBrightness(activity, next)
+                            }
+                            OtakuGestureMode.VERTICAL_VOLUME -> {
+                                change.consume()
+                                val deltaFraction = (-dy / (viewportHeightPx * 0.65f))
+                                val nextFraction = ((startVol.toFloat() / maxVol.toFloat()) + deltaFraction).coerceIn(0f, 1f)
+                                gestureFraction = nextFraction
+                                OtakuPlayerHardwareControls.applyVolumeStep(
+                                    context,
+                                    (nextFraction * maxVol).roundToInt(),
+                                    maxVol
+                                )
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+    ) {
+        AndroidView(
+            factory = { ctx ->
+                PlayerView(ctx).apply {
+                    player = exoPlayer
+                    useController = false
+                    resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    // Render subtitles through the single dedicated viewport-aware SubtitleView below
+                    // so explicit cue line positioning is never overwritten by PlayerView's ComponentListener.
+                    subtitleView?.visibility = View.GONE
+                    layoutParams = FrameLayout.LayoutParams(
+                        ViewGroup.LayoutParams.MATCH_PARENT,
+                        ViewGroup.LayoutParams.MATCH_PARENT
+                    )
+                }
+            },
+            update = { view ->
+                view.player = exoPlayer
+                view.subtitleView?.visibility = View.GONE
+                view.resizeMode = if (isZoomFill) {
+                    AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+                } else {
+                    AspectRatioFrameLayout.RESIZE_MODE_FIT
+                }
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Single viewport-aware native Media3 SubtitleView:
+        // - In FIT mode with known videoAspectRatio, constrains to the actual video frame
+        //   (excluding black letterbox bars).
+        // - Transforms cues with explicit `line` coordinates so vertical position slider always works live.
+        val transformedCues = remember(currentRawCues, subtitleAppearance) {
+            SubtitleAppearanceHelper.transformCuesForPosition(currentRawCues, subtitleAppearance)
+        }
+        androidx.compose.foundation.layout.BoxWithConstraints(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center
+        ) {
+            val containerRatio = if (maxHeight.value > 0f) maxWidth.value / maxHeight.value else 16f / 9f
+            val subModifier = if (!isZoomFill && videoAspectRatio > 0f) {
+                if (videoAspectRatio > containerRatio) {
+                    Modifier
+                        .fillMaxWidth()
+                        .height(maxWidth / videoAspectRatio)
+                } else {
+                    Modifier
+                        .fillMaxHeight()
+                        .width(maxHeight * videoAspectRatio)
+                }
+            } else {
+                Modifier.fillMaxSize()
+            }
+            AndroidView(
+                factory = { ctx ->
+                    SubtitleView(ctx).apply {
+                        layoutParams = FrameLayout.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT
+                        )
+                        SubtitleAppearanceHelper.applyToSubtitleView(
+                            this,
+                            subtitleAppearance,
+                            useExplicitCuePosition = true
+                        )
+                        setCues(transformedCues)
+                    }
+                },
+                update = { sv ->
+                    SubtitleAppearanceHelper.applyToSubtitleView(
+                        sv,
+                        subtitleAppearance,
+                        useExplicitCuePosition = true
+                    )
+                    sv.setCues(transformedCues)
+                },
+                modifier = subModifier
+            )
+        }
+
+        // Buffering spinner
+        if (isBuffering && playerError == null && activeGesture == OtakuGestureMode.IDLE) {
+            CircularProgressIndicator(
+                color = OtakuColors.Accent,
+                modifier = Modifier.align(Alignment.Center).size(42.dp),
+                strokeWidth = 3.dp
+            )
+        }
+
+        // Gesture Overlays (original Yipyip visual feedback)
+        OtakuVerticalGestureIndicator(
+            visible = activeGesture == OtakuGestureMode.VERTICAL_BRIGHTNESS,
+            fraction = gestureFraction,
+            isBrightness = true,
+            modifier = Modifier.align(Alignment.CenterEnd).padding(end = 28.dp)
+        )
+        OtakuVerticalGestureIndicator(
+            visible = activeGesture == OtakuGestureMode.VERTICAL_VOLUME,
+            fraction = gestureFraction,
+            isBrightness = false,
+            modifier = Modifier.align(Alignment.CenterStart).padding(start = 28.dp)
+        )
+        OtakuPreciseSeekOverlay(
+            visible = activeGesture == OtakuGestureMode.PRECISE_SEEK,
+            targetPositionMs = preciseSeekTargetMs,
+            deltaMs = preciseSeekDeltaMs,
+            modifier = Modifier.align(Alignment.Center)
+        )
+
+        // Double-tap seek badge
+        AnimatedVisibility(
+            visible = doubleTapFeedback != null,
+            enter = fadeIn(),
+            exit = fadeOut(),
+            modifier = Modifier.align(Alignment.Center)
+        ) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = CircleShape
+            ) {
+                Text(
+                    text = doubleTapFeedback.orEmpty(),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = OtakuColors.TextPrimary,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp)
+                )
+            }
+        }
+
+        // Playback error card
+        playerError?.let { err ->
+            Surface(
+                color = OtakuColors.SurfaceElevated.copy(alpha = 0.95f),
+                shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                border = BorderStroke(0.8.dp, OtakuColors.StatusError.copy(alpha = 0.55f)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = OtakuMetrics.Space24)
+            ) {
+                Column(
+                    modifier = Modifier.padding(OtakuMetrics.Space20),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)
+                ) {
+                    Text("Playback Error", style = MaterialTheme.typography.titleMedium, color = OtakuColors.StatusError)
+                    Text(err, style = MaterialTheme.typography.bodySmall, color = OtakuColors.TextSecondary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)) {
+                        OtakuTextButton(
+                            onClick = {
+                                playerError = null
+                                exoPlayer.prepare()
+                                exoPlayer.playWhenReady = true
+                            },
+                            label = "Retry",
+                            color = OtakuColors.TextPrimary
+                        )
+                        if (state.resolvedStreams.size > 1) {
+                            OtakuTextButton(
+                                onClick = { showSettingsOverlay = true },
+                                label = "Servers",
+                                color = OtakuColors.TextPrimary
+                            )
+                        }
+                        OtakuTextButton(
+                            onClick = onBack,
+                            label = "Back",
+                            color = OtakuColors.TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+
+        // Locked state minimal unlock button
+        if (isLocked && controlsVisible) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .displayCutoutPadding()
+                    .padding(start = 18.dp)
+            ) {
+                IconButton(onClick = { isLocked = false }) {
+                    Icon(
+                        imageVector = OtakuIcons.Lock,
+                        contentDescription = "Unlock gestures",
+                        tint = OtakuColors.TextPrimary
+                    )
+                }
+            }
+        }
+
+        // Main Yipyip-style controls overlay with visible full-player dimming scrim + edge gradients
+        // Layer order: PlayerView (bottom) -> Dimming scrim & edge gradients -> Controls -> Overlays
+        AnimatedVisibility(
+            visible = controlsVisible && !isLocked,
+            enter = fadeIn(tween(180)),
+            exit = fadeOut(tween(160)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.24f))
+            ) {
+                // Top edge gradient matching original Yipyip PlayerScreen
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (isLandscape) 110.dp else 72.dp)
+                        .align(Alignment.TopCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = if (isLandscape) 0.78f else 0.62f),
+                                    Color.Transparent
+                                )
+                            )
+                        )
+                )
+                // Bottom edge gradient matching original Yipyip PlayerScreen
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (isLandscape) 170.dp else 110.dp)
+                        .align(Alignment.BottomCenter)
+                        .background(
+                            Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Transparent,
+                                    Color.Black.copy(alpha = if (isLandscape) 0.88f else 0.76f)
+                                )
+                            )
+                        )
+                )
+                // Top Bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(horizontal = 8.dp, vertical = 8.dp)
+                        .align(Alignment.TopCenter),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(onClick = {
+                        onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                        onBack()
+                    }) {
+                        Icon(
+                            imageVector = OtakuIcons.Back,
+                            contentDescription = "Back",
+                            tint = OtakuColors.TextPrimary
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = episode?.name ?: "Episode",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = OtakuColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        anime?.let {
+                            Text(
+                                text = it.title,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    // Original Yipyip-style top right actions: Lock, Fit, Settings
+                    IconButton(onClick = { isLocked = true }) {
+                        Icon(
+                            imageVector = OtakuIcons.LockOpen,
+                            contentDescription = "Lock",
+                            tint = OtakuColors.TextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(onClick = { isZoomFill = !isZoomFill }) {
+                        Icon(
+                            imageVector = OtakuIcons.AspectRatio,
+                            contentDescription = if (isZoomFill) "Fit" else "Fill",
+                            tint = if (isZoomFill) OtakuColors.TextPrimary else OtakuColors.TextSecondary,
+                            modifier = Modifier.size(OtakuMetrics.IconAction)
+                        )
+                    }
+                    IconButton(onClick = {
+                        controlsVisible = false
+                        showSettingsOverlay = true
+                    }) {
+                        Icon(
+                            imageVector = OtakuIcons.Settings,
+                            contentDescription = "Playback settings",
+                            tint = OtakuColors.TextPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
+                // Right-edge Up Next drawer chevron matching original Yipyip PlayerScreen
+                if (upNextList.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.CenterEnd)
+                            .displayCutoutPadding()
+                            .padding(end = 6.dp)
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.22f))
+                            .clickable {
+                                controlsVisible = false
+                                showUpNextDrawer = true
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = OtakuIcons.ChevronLeft,
+                            contentDescription = "Open Up Next",
+                            tint = OtakuColors.TextPrimary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+
+                // Center Playback Controls matching original Yipyip PlayerScreen:
+                // [ Rewind 10s ] [ Play/Pause ] [ Forward 10s ] with 38dp spacing
+                Row(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalArrangement = Arrangement.spacedBy(38.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            exoPlayer.seekTo((exoPlayer.currentPosition - SEEK_DELTA_MS).coerceAtLeast(0L))
+                        },
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_replay_10),
+                            contentDescription = "Rewind 10 seconds",
+                            tint = OtakuColors.TextPrimary,
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
+                        },
+                        modifier = Modifier
+                            .size(68.dp)
+                            .clip(CircleShape)
+                            .background(Color.Black.copy(alpha = 0.42f))
+                    ) {
+                        AnimatedContent(
+                            targetState = isPlaying,
+                            transitionSpec = {
+                                (fadeIn(tween(140)) + scaleIn(initialScale = 0.8f)) togetherWith
+                                    (fadeOut(tween(120)) + scaleOut(targetScale = 0.8f))
+                            },
+                            label = "otaku_play_pause_icon"
+                        ) { playing ->
+                            Icon(
+                                imageVector = if (playing) OtakuIcons.Pause else OtakuIcons.Play,
+                                contentDescription = if (playing) "Pause" else "Play",
+                                tint = OtakuColors.TextPrimary,
+                                modifier = Modifier.size(44.dp)
+                            )
+                        }
+                    }
+                    IconButton(
+                        onClick = {
+                            val target = exoPlayer.currentPosition + SEEK_DELTA_MS
+                            exoPlayer.seekTo(if (durationMs > 0L) target.coerceAtMost(durationMs) else target)
+                        },
+                        modifier = Modifier.size(56.dp)
+                    ) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_forward_10),
+                            contentDescription = "Forward 10 seconds",
+                            tint = OtakuColors.TextPrimary,
+                            modifier = Modifier.size(38.dp)
+                        )
+                    }
+                }
+
+                // Bottom Controls (Yipyip CinematicSeekBar + compact action strip)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .displayCutoutPadding()
+                        .padding(horizontal = 16.dp, vertical = 10.dp)
+                        .align(Alignment.BottomCenter),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    OtakuCinematicSeekBar(
+                        positionMs = currentPositionMs,
+                        bufferedPositionMs = bufferedPositionMs,
+                        durationMs = durationMs,
+                        enabled = durationMs > 0L,
+                        onScrubStart = { isSeeking = true },
+                        onScrubChange = { ms -> currentPositionMs = ms },
+                        onScrubEnd = { ms ->
+                            exoPlayer.seekTo(ms)
+                            currentPositionMs = ms
+                            isSeeking = false
+                        }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "${formatDurationMs(currentPositionMs)} / ${formatDurationMs(durationMs)}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                            color = OtakuColors.TextPrimary
+                        )
+                        val showSkipOp = !skipOpUsedForEpisode &&
+                            currentPositionMs < SKIP_OP_WINDOW_MS &&
+                            (durationMs <= 0L || currentPositionMs + 10_000L < durationMs)
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = {
+                                    controlsVisible = false
+                                    showSettingsOverlay = true
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(
+                                    text = "${stream.quality.ifBlank { "Auto" }} · ${playbackSpeed}x",
+                                    color = OtakuColors.TextPrimary,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            if (showSkipOp) {
+                                Surface(
+                                    color = OtakuColors.Surface.copy(alpha = 0.85f),
+                                    shape = CircleShape,
+                                    border = BorderStroke(0.8.dp, OtakuColors.BorderStrong)
+                                ) {
+                                    TextButton(
+                                        onClick = {
+                                            val target = exoPlayer.currentPosition + SKIP_OP_FALLBACK_MS
+                                            val clamped = if (durationMs > 0L) target.coerceAtMost(durationMs) else target
+                                            exoPlayer.seekTo(clamped)
+                                            currentPositionMs = clamped
+                                            skipOpUsedForEpisode = true
+                                        },
+                                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Skip OP (+95s)",
+                                            color = OtakuColors.TextPrimary,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                            }
+                            IconButton(onClick = { isLandscape = !isLandscape }) {
+                                Icon(
+                                    imageVector = if (isLandscape) OtakuIcons.FullscreenExit else OtakuIcons.Fullscreen,
+                                    contentDescription = "Toggle fullscreen orientation",
+                                    tint = OtakuColors.TextPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        // Original Yipyip full-page Playback settings overlay (Quality, Audio, Subtitles, Speed)
+        val scope = rememberCoroutineScope()
+        val activeSubTrack = validSubtitles.firstOrNull { it.url == selectedSubtitleUrl }
+        val activeSubLang = activeSubTrack?.language.orEmpty()
+        val activeOffsetKey = if (episode != null && activeSubLang.isNotBlank()) {
+            "${episode.id}|${activeSubLang.trim().lowercase()}"
+        } else ""
+        val activeSubtitleOffsetMs = if (activeOffsetKey.isNotEmpty()) {
+            state.subtitleOffsets[activeOffsetKey] ?: 0L
+        } else 0L
+
+        OtakuPlaybackSettingsOverlay(
+            visible = showSettingsOverlay,
+            isFullscreen = isLandscape,
+            resolvedStreams = state.resolvedStreams,
+            currentStream = stream,
+            preferredQuality = animePrefs.preferredQuality ?: state.playerPrefs.preferredQuality,
+            preferredServerHost = animePrefs.preferredServerHost ?: state.playerPrefs.preferredServerHost,
+            audioTracks = audioTrackOptions,
+            selectedAudioId = selectedAudioId,
+            subtitles = validSubtitles,
+            selectedSubtitleUrl = selectedSubtitleUrl,
+            currentSpeed = playbackSpeed,
+            currentSubtitleOffsetMs = activeSubtitleOffsetMs,
+            onApply = { newStream, newAudioId, audioChanged, newSubUrl, subChanged, newSpeed, newSubtitleOffsetMs ->
+                if (newSpeed != null) {
+                    playbackSpeed = newSpeed
+                }
+                if (subChanged) {
+                    selectedSubtitleUrl = newSubUrl
+                    val subLang = validSubtitles.firstOrNull { it.url == newSubUrl }?.language
+                    onSaveSubtitlePref(subLang, newSubUrl != null)
+                }
+                if (audioChanged && newAudioId != null) {
+                    selectedAudioId = newAudioId
+                    val lang = audioTrackOptions.firstOrNull { it.id == newAudioId }?.language
+                    if (!lang.isNullOrBlank()) {
+                        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                            .buildUpon()
+                            .setPreferredAudioLanguage(lang)
+                            .build()
+                    }
+                }
+                if (newSubtitleOffsetMs != null && newStream == null) {
+                    val targetSub = validSubtitles.firstOrNull { it.url == (if (subChanged) newSubUrl else selectedSubtitleUrl) }
+                    if (episode != null && targetSub != null && SubtitleSyncHelper.isOffsetSupported(targetSub)) {
+                        scope.launch {
+                            val shiftedUri = SubtitleSyncHelper.buildOffsetSubtitleUri(
+                                context = context,
+                                okHttpClient = okHttpClient,
+                                track = targetSub,
+                                headers = stream.headers,
+                                offsetMs = newSubtitleOffsetMs
+                            )
+                            if (shiftedUri != null) {
+                                val currentItem = exoPlayer.currentMediaItem ?: return@launch
+                                val resumePos = exoPlayer.currentPosition
+                                val wasPlaying = exoPlayer.isPlaying
+                                val updatedConfigs = validSubtitles.map { sub ->
+                                    val subPath = sub.url.lowercase().substringBefore('?')
+                                    val subMime = when {
+                                        subPath.endsWith(".vtt") -> MimeTypes.TEXT_VTT
+                                        subPath.endsWith(".srt") -> MimeTypes.APPLICATION_SUBRIP
+                                        subPath.endsWith(".ass") || subPath.endsWith(".ssa") -> MimeTypes.TEXT_SSA
+                                        else -> null
+                                    }
+                                    val uri = if (sub.url == targetSub.url) shiftedUri else Uri.parse(sub.url)
+                                    MediaItem.SubtitleConfiguration.Builder(uri)
+                                        .setLanguage(sub.language)
+                                        .setLabel(sub.language)
+                                        .apply { if (subMime != null) setMimeType(subMime) }
+                                        .build()
+                                }
+                                val rebuilt = currentItem.buildUpon()
+                                    .setSubtitleConfigurations(updatedConfigs)
+                                    .build()
+                                exoPlayer.replaceMediaItem(0, rebuilt)
+                                if (resumePos > 0L) exoPlayer.seekTo(resumePos)
+                                exoPlayer.setPlaybackSpeed(playbackSpeed)
+                                exoPlayer.playWhenReady = wasPlaying
+                                onSaveSubtitleOffset(episode.id, targetSub.language, newSubtitleOffsetMs)
+                            }
+                        }
+                    }
+                }
+                if (newStream != null) {
+                    onSaveQualityPref(newStream)
+                    onSwitchStream(newStream, exoPlayer.currentPosition)
+                }
+            },
+            onOpenSubtitleAppearance = { showSubtitleAppearance = true },
+            onDismiss = {
+                showSubtitleAppearance = false
+                showSettingsOverlay = false
+            }
+        )
+
+        SubtitleAppearanceOverlay(
+            visible = showSubtitleAppearance,
+            prefs = subtitleAppearance,
+            onUpdatePrefs = onUpdateSubtitleAppearance,
+            onBack = { showSubtitleAppearance = false }
+        )
+
+        // Original Yipyip right-side Up Next drawer (filtered to active Sub/Dub variant)
+        OtakuUpNextDrawer(
+            visible = showUpNextDrawer,
+            isFullscreen = isLandscape,
+            animeTitle = anime?.title.orEmpty(),
+            activeVariantLabel = activeVariantLabel,
+            episodes = upNextList,
+            currentEpisodeId = episode?.id,
+            progressByEpisodeId = progressByEpisodeId,
+            onSelectEpisode = onSelectEpisode,
+            onDismiss = { showUpNextDrawer = false }
+        )
+    }
+}
+
+private fun normalizeSubtitleLanguage(raw: String): String {
+    val trimmed = raw.trim()
+    if (trimmed.equals("und", ignoreCase = true)) return "Unknown"
+    val parsed = runCatching {
+        java.util.Locale.forLanguageTag(trimmed.replace('_', '-')).displayLanguage
+    }.getOrNull()
+    return parsed?.takeIf { it.isNotBlank() && !it.equals(trimmed, ignoreCase = true) }
+        ?.replaceFirstChar { it.uppercase() }
+        ?: trimmed
+}

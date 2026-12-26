@@ -1,0 +1,252 @@
+name: Publish Stable Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Semantic version to release (e.g. 1.0.0 or v1.0.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: yipyip-otaku-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Validate, Sign, Verify, and Publish Release
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    env:
+      EXPECTED_APP_ID: com.jeiziproductions.yipyip.otaku
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Validate release metadata and signing secrets
+        id: validate
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ github.token }}
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+
+          # 1. Verify required signing secrets are configured (never print values)
+          missing=""
+          [ -z "${KS_B64}" ] && missing="${missing} ANDROID_KEYSTORE_BASE64"
+          [ -z "${KS_PASS}" ] && missing="${missing} ANDROID_KEYSTORE_PASSWORD"
+          [ -z "${KEY_ALIAS}" ] && missing="${missing} ANDROID_KEY_ALIAS"
+          [ -z "${KEY_PASS}" ] && missing="${missing} ANDROID_KEY_PASSWORD"
+          if [ -n "${missing}" ]; then
+            echo "::error::Missing required release signing secret(s):${missing}"
+            echo "Configure these under Settings -> Secrets and variables -> Actions before publishing a stable release."
+            exit 1
+          fi
+
+          # 2. Determine and validate semantic version
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ]; then
+            RAW_VERSION="${INPUT_VERSION}"
+          else
+            RAW_VERSION="${REF_NAME}"
+          fi
+          CLEAN_VERSION="${RAW_VERSION#v}"
+          if ! echo "${CLEAN_VERSION}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+            echo "::error::Invalid semantic version '${RAW_VERSION}'. Expected MAJOR.MINOR.PATCH or vMAJOR.MINOR.PATCH."
+            exit 1
+          fi
+          TAG_NAME="v${CLEAN_VERSION}"
+
+          # 3. Verify commit belongs to main
+          git fetch origin main --quiet
+          if ! git merge-base --is-ancestor HEAD origin/main; then
+            echo "::error::Release commit $(git rev-parse --short HEAD) is not an ancestor of origin/main."
+            exit 1
+          fi
+
+          # 4. Read versionName & versionCode from app/build.gradle.kts
+          GRADLE_VERSION_NAME=$(grep -E '^\s*versionName\s*=\s*"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+          GRADLE_VERSION_CODE=$(grep -E '^\s*versionCode\s*=\s*[0-9]+' app/build.gradle.kts | head -n1 | sed -E 's/[^0-9]*([0-9]+).*/\1/')
+          GRADLE_APP_ID=$(grep -E '^\s*applicationId\s*=\s*"' app/build.gradle.kts | head -n1 | sed -E 's/.*"([^"]+)".*/\1/')
+
+          if [ "${GRADLE_APP_ID}" != "${EXPECTED_APP_ID}" ]; then
+            echo "::error::applicationId '${GRADLE_APP_ID}' does not match expected '${EXPECTED_APP_ID}'."
+            exit 1
+          fi
+          if [ "${GRADLE_VERSION_NAME}" != "${CLEAN_VERSION}" ]; then
+            echo "::error::Requested version '${CLEAN_VERSION}' does not match app/build.gradle.kts versionName '${GRADLE_VERSION_NAME}'."
+            exit 1
+          fi
+          if [ -z "${GRADLE_VERSION_CODE}" ] || [ "${GRADLE_VERSION_CODE}" -le 0 ]; then
+            echo "::error::Invalid versionCode '${GRADLE_VERSION_CODE}' in app/build.gradle.kts."
+            exit 1
+          fi
+
+          # 5. Prevent overwriting an existing tag or release
+          if [ "${EVENT_NAME}" = "workflow_dispatch" ] && git rev-parse "${TAG_NAME}" >/dev/null 2>&1; then
+            echo "::error::Tag '${TAG_NAME}' already exists. Bump versionName and versionCode for a new release."
+            exit 1
+          fi
+          if gh release view "${TAG_NAME}" >/dev/null 2>&1; then
+            echo "::error::GitHub Release '${TAG_NAME}' already exists. Refusing to overwrite."
+            exit 1
+          fi
+
+          echo "version=${CLEAN_VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "version_code=${GRADLE_VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "apk_name=Yipyip-Otaku-${TAG_NAME}.apk" >> "$GITHUB_OUTPUT"
+          echo "Validated release ${TAG_NAME} (versionCode=${GRADLE_VERSION_CODE}, appId=${GRADLE_APP_ID})."
+
+      - name: Validate Gradle wrapper
+        uses: gradle/actions/wrapper-validation@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle and cache
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-provider: basic
+
+      - name: Make Gradle wrapper executable
+        run: chmod +x ./gradlew
+
+      - name: Run unit tests before release
+        run: ./gradlew :app:testDebugUnitTest --no-daemon
+
+      - name: Decode signing keystore
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          set -euo pipefail
+          KEYSTORE_FILE="${RUNNER_TEMP}/yipyip-otaku-release.jks"
+          printf '%s' "${KS_B64}" | base64 --decode > "${KEYSTORE_FILE}"
+          if [ ! -s "${KEYSTORE_FILE}" ]; then
+            echo "::error::Decoded keystore file is empty."
+            exit 1
+          fi
+          echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+
+      - name: Build signed release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: ./gradlew :app:assembleRelease --no-daemon
+
+      - name: Verify APK signature, package ID, version, and generate checksum
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+          VERSION_CODE: ${{ steps.validate.outputs.version_code }}
+          APK_NAME: ${{ steps.validate.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          RELEASE_APK=$(find app/build/outputs/apk/release -maxdepth 1 -name '*.apk' | head -n1)
+          if [ -z "${RELEASE_APK}" ] || [ ! -f "${RELEASE_APK}" ]; then
+            echo "::error::Release APK not found in app/build/outputs/apk/release."
+            exit 1
+          fi
+
+          BUILD_TOOLS_DIR=$(ls -d "${ANDROID_HOME}/build-tools/"* | sort -V | tail -n1)
+          APKSIGNER="${BUILD_TOOLS_DIR}/apksigner"
+          AAPT="${BUILD_TOOLS_DIR}/aapt2"
+
+          # Verify APK is properly signed
+          "${APKSIGNER}" verify --verbose "${RELEASE_APK}"
+
+          # Verify package identifier, versionName, and versionCode
+          BADGING=$("${AAPT}" dump badging "${RELEASE_APK}" | head -n1)
+          echo "APK badging: ${BADGING}"
+          echo "${BADGING}" | grep -q "name='${EXPECTED_APP_ID}'"
+          echo "${BADGING}" | grep -q "versionCode='${VERSION_CODE}'"
+          echo "${BADGING}" | grep -q "versionName='${VERSION}'"
+
+          mkdir -p dist
+          cp "${RELEASE_APK}" "dist/${APK_NAME}"
+          (cd dist && sha256sum "${APK_NAME}" > SHA256SUMS.txt)
+          cat dist/SHA256SUMS.txt
+
+      - name: Prepare release notes from CHANGELOG.md
+        env:
+          VERSION: ${{ steps.validate.outputs.version }}
+          TAG: ${{ steps.validate.outputs.tag }}
+          APK_NAME: ${{ steps.validate.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          NOTES_FILE="dist/RELEASE_NOTES.md"
+          EXTRACTED=$(awk -v ver="${VERSION}" '
+            $0 ~ "^## \\[" ver "\\]" { found=1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md || true)
+
+          if [ -n "$(printf '%s' "${EXTRACTED}" | tr -d '[:space:]')" ]; then
+            printf '%s\n' "${EXTRACTED}" > "${NOTES_FILE}"
+          else
+            echo "See the commit history for changes in ${TAG}." > "${NOTES_FILE}"
+          fi
+
+          cat >> "${NOTES_FILE}" <<EOF
+
+          ---
+
+          ### Installation
+          1. Download \`${APK_NAME}\` below.
+          2. Install it on Android 8.0 (API 26) or newer.
+          3. Future updates can be checked in **Yipyip → App Updates**.
+
+          ### Verification & Source
+          - Checksums: \`SHA256SUMS.txt\`
+          - License: [GPL-3.0](https://github.com/jczamora-git/Yipyip-Otaku/blob/${TAG}/LICENSE)
+          - Third-Party Notices: [NOTICE.md](https://github.com/jczamora-git/Yipyip-Otaku/blob/${TAG}/NOTICE.md)
+          - Corresponding Source: [Tag ${TAG}](https://github.com/jczamora-git/Yipyip-Otaku/tree/${TAG})
+          EOF
+
+      - name: Create git tag (workflow_dispatch only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ steps.validate.outputs.tag }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "${TAG}" -m "Yipyip Otaku ${TAG}"
+          git push origin "${TAG}"
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.validate.outputs.tag }}
+          APK_NAME: ${{ steps.validate.outputs.apk_name }}
+        run: |
+          set -euo pipefail
+          gh release create "${TAG}" \
+            "dist/${APK_NAME}" \
+            "dist/SHA256SUMS.txt" \
+            --title "Yipyip Otaku ${TAG}" \
+            --notes-file "dist/RELEASE_NOTES.md" \
+            --verify-tag
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: |
+          rm -f "${RUNNER_TEMP}/yipyip-otaku-release.jks"

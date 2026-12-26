@@ -127,6 +127,9 @@ class DiagnosticViewModel(
     )
 
     init {
+        viewModelScope.launch {
+            cloudStreamManager.restorePersistedState()
+        }
         scanExtensions()
     }
 
@@ -215,13 +218,18 @@ class DiagnosticViewModel(
             when (source.kind) {
                 SourceKind.ANIME -> {
                     when (val res = router.searchAnime(source.id, query)) {
-                        is SourceResult.Success -> localState.update {
-                            it.copy(
-                                isBusy = false,
-                                animeResults = res.data.items,
-                                lastStatusMessage = "Anime search returned ${res.data.items.size} items",
-                                animeCapabilities = it.animeCapabilities + (Capability.SEARCH to if (res.data.items.isNotEmpty()) CapabilityStatus.PASS else CapabilityStatus.FAIL)
-                            )
+                        is SourceResult.Success -> {
+                            if (res.data.items.isNotEmpty()) {
+                                cloudStreamManager.markSourceFunctional(source.id)
+                            }
+                            localState.update {
+                                it.copy(
+                                    isBusy = false,
+                                    animeResults = res.data.items,
+                                    lastStatusMessage = "Anime search returned ${res.data.items.size} items",
+                                    animeCapabilities = it.animeCapabilities + (Capability.SEARCH to if (res.data.items.isNotEmpty()) CapabilityStatus.PASS else CapabilityStatus.FAIL)
+                                )
+                            }
                         }
                         is SourceResult.Failure -> localState.update {
                             it.copy(
@@ -330,13 +338,16 @@ class DiagnosticViewModel(
                 )
             }
             when (val res = router.getAnimeDetails(source.id, anime)) {
-                is SourceResult.Success -> localState.update {
-                    it.copy(
-                        isBusy = false,
-                        animeDetails = res.data,
-                        lastStatusMessage = "Loaded details: ${res.data.title}",
-                        animeCapabilities = it.animeCapabilities + (Capability.DETAILS to CapabilityStatus.PASS)
-                    )
+                is SourceResult.Success -> {
+                    cloudStreamManager.markSourceFunctional(source.id)
+                    localState.update {
+                        it.copy(
+                            isBusy = false,
+                            animeDetails = res.data,
+                            lastStatusMessage = "Loaded details: ${res.data.title}",
+                            animeCapabilities = it.animeCapabilities + (Capability.DETAILS to CapabilityStatus.PASS)
+                        )
+                    }
                 }
                 is SourceResult.Failure -> localState.update {
                     it.copy(
@@ -355,13 +366,18 @@ class DiagnosticViewModel(
         viewModelScope.launch {
             localState.update { it.copy(isBusy = true, lastErrorMessage = null) }
             when (val res = router.getEpisodes(source.id, anime)) {
-                is SourceResult.Success -> localState.update {
-                    it.copy(
-                        isBusy = false,
-                        episodes = res.data,
-                        lastStatusMessage = "Loaded ${res.data.size} episodes",
-                        animeCapabilities = it.animeCapabilities + (Capability.EPISODES_OR_CHAPTERS to if (res.data.isNotEmpty()) CapabilityStatus.PASS else CapabilityStatus.FAIL)
-                    )
+                is SourceResult.Success -> {
+                    if (res.data.isNotEmpty()) {
+                        cloudStreamManager.markSourceFunctional(source.id)
+                    }
+                    localState.update {
+                        it.copy(
+                            isBusy = false,
+                            episodes = res.data,
+                            lastStatusMessage = "Loaded ${res.data.size} episodes",
+                            animeCapabilities = it.animeCapabilities + (Capability.EPISODES_OR_CHAPTERS to if (res.data.isNotEmpty()) CapabilityStatus.PASS else CapabilityStatus.FAIL)
+                        )
+                    }
                 }
                 is SourceResult.Failure -> localState.update {
                     it.copy(
@@ -388,14 +404,19 @@ class DiagnosticViewModel(
                 )
             }
             when (val res = router.resolveStreams(source.id, episode)) {
-                is SourceResult.Success -> localState.update {
-                    it.copy(
-                        isBusy = false,
-                        streamCandidates = res.data,
-                        selectedStream = res.data.firstOrNull(),
-                        lastStatusMessage = "Resolved ${res.data.size} stream candidate(s)",
-                        animeCapabilities = it.animeCapabilities + (Capability.CONTENT_RESOLUTION to if (res.data.isNotEmpty()) CapabilityStatus.PASS else CapabilityStatus.FAIL)
-                    )
+                is SourceResult.Success -> {
+                    if (res.data.isNotEmpty()) {
+                        cloudStreamManager.markSourceFunctional(source.id)
+                    }
+                    localState.update {
+                        it.copy(
+                            isBusy = false,
+                            streamCandidates = res.data,
+                            selectedStream = res.data.firstOrNull(),
+                            lastStatusMessage = "Resolved ${res.data.size} stream candidate(s)",
+                            animeCapabilities = it.animeCapabilities + (Capability.CONTENT_RESOLUTION to if (res.data.isNotEmpty()) CapabilityStatus.PASS else CapabilityStatus.FAIL)
+                        )
+                    }
                 }
                 is SourceResult.Failure -> localState.update {
                     it.copy(

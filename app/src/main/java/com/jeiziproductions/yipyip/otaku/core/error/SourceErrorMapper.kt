@@ -14,8 +14,10 @@ import java.net.UnknownHostException
 object SourceErrorMapper {
 
     private val secretPatterns = listOf(
-        Regex("(?i)(authorization|cookie|set-cookie|token|bearer|api[_-]?key|password|secret)\\s*[:=]\\s*[^\\s,;]+"),
-        Regex("(?i)Bearer\\s+[A-Za-z0-9\\-._~+/]+=*")
+        // Match full "Authorization: Bearer <token>" or standalone "Bearer <token>" BEFORE
+        // generic key[:=]value so the header prefix doesn't strip "Bearer" and leak the token.
+        Regex("(?i)(?:authorization\\s*:\\s*)?Bearer\\s+[A-Za-z0-9\\-._~+/]+=*"),
+        Regex("(?i)(authorization|cookie|set-cookie|token|api[_-]?key|password|secret)\\s*[:=]\\s*[^\\s,;]+")
     )
 
     fun map(throwable: Throwable): SourceError {
@@ -84,11 +86,11 @@ object SourceErrorMapper {
             is IOException -> SourceError(
                 category = SourceErrorCategory.NETWORK,
                 message = safeMessage,
-                httpStatus = extractHttpStatus(safeMessage),
+                httpStatus = extractHttpStatus(baseMessage),
                 causeClass = causeClass
             )
             else -> {
-                val httpStatus = extractHttpStatus(safeMessage)
+                val httpStatus = extractHttpStatus(baseMessage)
                 SourceError(
                     category = if (httpStatus != null) SourceErrorCategory.HTTP else SourceErrorCategory.PROVIDER_CRASH,
                     message = safeMessage,
@@ -108,8 +110,10 @@ object SourceErrorMapper {
     }
 
     private fun extractHttpStatus(message: String): Int? {
-        val match = Regex("\\bHTTP\\s+(\\d{3})\\b", RegexOption.IGNORE_CASE).find(message)
-            ?: Regex("\\b([45]\\d{2})\\b").find(message)
+        // Match only explicit HTTP status phrasing so stack trace line numbers (e.g. :413, :580)
+        // are never misclassified as HTTP 4xx/5xx errors.
+        val match = Regex("\\bHTTP(?:/\\d(?:\\.\\d)?)?\\s+(\\d{3})\\b", RegexOption.IGNORE_CASE).find(message)
+            ?: Regex("\\b(?:status|code)\\s*[:=]\\s*([45]\\d{2})\\b", RegexOption.IGNORE_CASE).find(message)
         return match?.groupValues?.getOrNull(1)?.toIntOrNull()?.takeIf { it in 100..599 }
     }
 }

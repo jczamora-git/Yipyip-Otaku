@@ -1,8 +1,12 @@
 package com.jeiziproductions.yipyip.otaku.core.cloudstream
 
+import com.jeiziproductions.yipyip.otaku.core.model.AnimeActor
 import com.jeiziproductions.yipyip.otaku.core.model.AnimeDetails
 import com.jeiziproductions.yipyip.otaku.core.model.AnimeEpisode
+import com.jeiziproductions.yipyip.otaku.core.model.AnimeNextAiring
 import com.jeiziproductions.yipyip.otaku.core.model.AnimeSummary
+import com.jeiziproductions.yipyip.otaku.core.model.AnimeTrailer
+import com.jeiziproductions.yipyip.otaku.core.model.AudioTrack
 import com.jeiziproductions.yipyip.otaku.core.model.MediaPage
 import com.jeiziproductions.yipyip.otaku.core.model.SourceDescriptor
 import com.jeiziproductions.yipyip.otaku.core.model.SourceKind
@@ -10,197 +14,218 @@ import com.jeiziproductions.yipyip.otaku.core.model.StreamCandidate
 import com.jeiziproductions.yipyip.otaku.core.model.StreamType
 import com.jeiziproductions.yipyip.otaku.core.model.SubtitleTrack
 import com.jeiziproductions.yipyip.otaku.core.provider.AnimeSourceProvider
-import java.lang.reflect.InvocationTargetException
-import kotlin.coroutines.Continuation
-import kotlin.coroutines.suspendCoroutine
+import com.lagradost.cloudstream3.AnimeLoadResponse
+import com.lagradost.cloudstream3.Episode
+import com.lagradost.cloudstream3.EpisodeResponse
+import com.lagradost.cloudstream3.LoadResponse
+import com.lagradost.cloudstream3.MainAPI
+import com.lagradost.cloudstream3.MainPageRequest
+import com.lagradost.cloudstream3.MovieLoadResponse
+import com.lagradost.cloudstream3.Score
+import com.lagradost.cloudstream3.SearchResponse
+import com.lagradost.cloudstream3.TvSeriesLoadResponse
+import com.lagradost.cloudstream3.utils.ExtractorLinkType
 
 /**
- * Clean-room adapter bridging a CloudStream `MainAPI` provider instance into Yipyip Otaku's
- * independent [AnimeSourceProvider] contract.
+ * Direct, typed adapter bridging a CloudStream [MainAPI] provider into Yipyip Otaku's
+ * independent [AnimeSourceProvider] contract (no Java reflection for source operations).
  *
- * Uses upstream CloudStream `MainAPI` contracts:
- * - Paginated `search(query: String, page: Int): SearchResponseList?` (preferred)
- *   with fallback to legacy 1-arg `search(query: String): List<SearchResponse>?`
- * - `getMainPage(page: Int, request: MainPageRequest): HomePageResponse?` when `hasMainPage == true`
- * - `load(url: String): LoadResponse?` (supports both series `episodes` and movie `dataUrl`)
- * - `loadLinks(data, isCasting, subtitleCallback, callback)`
+ * Correctly maps:
+ * - Paginated `search(query, page)` with fallback to 1-arg `search(query)` on `NotImplementedError`
+ * - `getMainPage(page, request)` when `hasMainPage == true`
+ * - `AnimeLoadResponse` (`Map<DubStatus, List<Episode>>`), preserving Sub/Dub variants & seasons
+ * - `TvSeriesLoadResponse` (`List<Episode>`)
+ * - `MovieLoadResponse` (single-item `dataUrl`)
+ * - `ExtractorLink` (URL, quality, type, headers, referer) and `SubtitleFile` tracks
  */
 class CloudStreamAnimeAdapter(
-    private val delegate: Any,
+    private val delegate: MainAPI,
     private val pluginInternalName: String,
     private val apiVersion: Int
 ) : AnimeSourceProvider {
 
-    private val delegateClass = delegate::class.java
+    private data class CachedLoad(
+        val url: String,
+        val response: LoadResponse,
+        val timestampMs: Long
+    )
+
+    @Volatile
+    private var lastLoaded: CachedLoad? = null
 
     override val descriptor: SourceDescriptor by lazy {
-        val name = invokeNoArg(delegate, "getName")?.toString() ?: pluginInternalName
-        val lang = invokeNoArg(delegate, "getLang")?.toString() ?: "en"
-        val hasMainPage = (invokeNoArg(delegate, "getHasMainPage") as? Boolean) ?: false
         SourceDescriptor(
-            id = "cloudstream:$pluginInternalName:$name",
-            name = name,
+            id = "cloudstream:$pluginInternalName:${delegate.name}",
+            name = delegate.name,
             kind = SourceKind.ANIME,
-            language = lang,
+            language = delegate.lang,
             extensionPackage = "cloudstream.$pluginInternalName",
             apiVersion = apiVersion.toString(),
             isAvailable = true,
             supportsPopular = false,
             supportsLatest = false,
-            supportsMainPage = hasMainPage
+            supportsMainPage = delegate.hasMainPage,
+            supportsQuickSearch = delegate.hasQuickSearch
         )
+    }
+
+    override suspend fun quickSearchAnime(query: String): List<AnimeSummary> {
+        if (!delegate.hasQuickSearch) return emptyList()
+        val results = try {
+            delegate.quickSearch(query) ?: return emptyList()
+        } catch (_: NotImplementedError) {
+            return emptyList()
+        }
+        return mapSearchResponses(descriptor.id, results)
     }
 
     override suspend fun searchAnime(query: String, page: Int): MediaPage<AnimeSummary> {
         val safePage = page.coerceAtLeast(1)
-
-        // Prefer paginated CloudStream contract: search(query: String, page: Int): SearchResponseList?
-        val paginatedMethod = findSuspendMethod("search", arrayOf(String::class.java, Int::class.javaPrimitiveType!!))
-        if (paginatedMethod != null) {
-            try {
-                val result = invokeSuspendMethod(paginatedMethod, arrayOf(query, safePage))
-                    ?: return MediaPage(emptyList(), hasNextPage = false)
-                return mapSearchResponseList(result)
-            } catch (_: NotImplementedError) {
-                // Fall back to legacy 1-arg search(query: String) below
-            }
+        val paginated = try {
+            delegate.search(query, safePage)
+        } catch (_: NotImplementedError) {
+            val legacy = delegate.search(query) ?: return MediaPage(emptyList(), hasNextPage = false)
+            return MediaPage(items = mapSearchResponses(descriptor.id, legacy), hasNextPage = false)
         }
-
-        // Legacy fallback: search(query: String): List<SearchResponse>?
-        val legacyMethod = findSuspendMethod("search", arrayOf(String::class.java))
-            ?: throw NotImplementedError("${descriptor.name} does not implement search()")
-        val result = invokeSuspendMethod(legacyMethod, arrayOf(query)) as? List<*>
-            ?: return MediaPage(emptyList(), hasNextPage = false)
-        return MediaPage(
-            items = mapSearchResponses(result),
-            hasNextPage = false
-        )
+        return if (paginated != null) {
+            MediaPage(
+                items = mapSearchResponses(descriptor.id, paginated.items),
+                hasNextPage = paginated.hasNext
+            )
+        } else {
+            MediaPage(emptyList(), hasNextPage = false)
+        }
     }
 
     override suspend fun getPopularAnime(page: Int): MediaPage<AnimeSummary> {
-        if (!descriptor.supportsMainPage) {
+        if (!delegate.hasMainPage) {
             throw UnsupportedOperationException("${descriptor.name} does not support Popular or Main Page listings")
         }
         return getMainPage(page)
     }
 
     suspend fun getMainPage(page: Int = 1): MediaPage<AnimeSummary> {
-        if (!descriptor.supportsMainPage) {
+        if (!delegate.hasMainPage) {
             throw UnsupportedOperationException("${descriptor.name} does not declare hasMainPage = true")
         }
-        val mainPageMethod = findSuspendMethod("getMainPage", arrayOf(Int::class.javaPrimitiveType!!, null))
-            ?: throw NotImplementedError("${descriptor.name} does not implement getMainPage(page, request)")
-
-        val requestObj = buildMainPageRequest()
-        val response = invokeSuspendMethod(mainPageMethod, arrayOf(page.coerceAtLeast(1), requestObj))
-            ?: return MediaPage(emptyList(), hasNextPage = false)
-
-        val sections = invokeNoArg(response, "getItems") as? List<*> ?: emptyList<Any>()
-        val hasNext = (invokeNoArg(response, "getHasNext") as? Boolean) ?: false
-        val allItems = sections.filterNotNull().flatMap { section ->
-            val sectionList = invokeNoArg(section, "getList") as? List<*> ?: emptyList<Any>()
-            mapSearchResponses(sectionList)
+        val safePage = page.coerceAtLeast(1)
+        val categories = delegate.mainPage
+        val requests = if (categories.isNotEmpty()) {
+            categories.map { mp ->
+                MainPageRequest(
+                    name = mp.name,
+                    data = mp.data,
+                    horizontalImages = mp.horizontalImages
+                )
+            }
+        } else {
+            listOf(MainPageRequest(name = "Featured", data = "", horizontalImages = false))
         }
-        return MediaPage(items = allItems, hasNextPage = hasNext)
+
+        val aggregated = mutableListOf<AnimeSummary>()
+        var anyHasNext = false
+        var anySucceeded = false
+        var firstError: Throwable? = null
+
+        for (request in requests) {
+            try {
+                val response = delegate.getMainPage(safePage, request)
+                anySucceeded = true
+                if (response != null) {
+                    if (response.hasNext) anyHasNext = true
+                    response.items.forEach { section ->
+                        val sectionCategory = section.name.ifBlank { request.name }
+                        aggregated += mapSearchResponses(descriptor.id, section.list, category = sectionCategory)
+                    }
+                }
+            } catch (c: kotlinx.coroutines.CancellationException) {
+                throw c
+            } catch (l: LinkageError) {
+                throw l
+            } catch (t: Throwable) {
+                if (firstError == null) firstError = t
+            }
+        }
+
+        if (!anySucceeded && firstError != null) {
+            throw firstError
+        }
+
+        return MediaPage(items = aggregated.distinctBy { it.id }, hasNextPage = anyHasNext)
     }
 
     override suspend fun getAnimeDetails(anime: AnimeSummary): AnimeDetails {
-        val loaded = invokeSuspend("load", arrayOf(anime.url))
+        val loaded = loadWithCache(anime.url, forceRefresh = true)
             ?: return AnimeDetails(
                 id = anime.id,
                 url = anime.url,
                 title = anime.title,
                 thumbnailUrl = anime.thumbnailUrl,
-                sourceId = descriptor.id
+                sourceId = descriptor.id,
+                mediaType = anime.mediaType
             )
-        val tags = (invokeNoArg(loaded, "getTags") as? List<*>)?.mapNotNull { it?.toString() }.orEmpty()
-        return AnimeDetails(
-            id = anime.id,
-            url = getStringProp(loaded, "getUrl") ?: anime.url,
-            title = getStringProp(loaded, "getName") ?: anime.title,
-            description = getStringProp(loaded, "getPlot"),
-            genres = tags,
-            thumbnailUrl = getStringProp(loaded, "getPosterUrl") ?: anime.thumbnailUrl,
-            sourceId = descriptor.id
-        )
+        return mapLoadResponseToDetails(descriptor.id, anime, loaded)
     }
 
     override suspend fun getEpisodes(anime: AnimeSummary): List<AnimeEpisode> {
-        val loaded = invokeSuspend("load", arrayOf(anime.url)) ?: return emptyList()
-        val rawEpisodes = invokeNoArg(loaded, "getEpisodes") as? List<*>
-        if (!rawEpisodes.isNullOrEmpty()) {
-            return rawEpisodes.filterNotNull().mapIndexed { index, ep ->
-                val data = getStringProp(ep, "getData") ?: return@mapIndexed null
-                val num = (invokeNoArg(ep, "getEpisode") as? Number)?.toFloat()
-                val name = getStringProp(ep, "getName") ?: "Episode ${num?.toInt() ?: (index + 1)}"
-                AnimeEpisode(
-                    id = "${descriptor.id}:$data",
-                    url = data,
-                    name = name,
-                    episodeNumber = num
-                )
-            }.filterNotNull()
+        val loaded = loadWithCache(anime.url, forceRefresh = false) ?: return emptyList()
+        return mapLoadResponseToEpisodes(descriptor.id, loaded)
+    }
+
+    private suspend fun loadWithCache(url: String, forceRefresh: Boolean): LoadResponse? {
+        val now = System.currentTimeMillis()
+        if (!forceRefresh) {
+            val cached = lastLoaded
+            if (cached != null && cached.url == url && (now - cached.timestampMs) <= LOAD_CACHE_TTL_MS) {
+                return cached.response
+            }
         }
-        // Fallback for MovieLoadResponse (e.g. single-item entries in InternetArchiveProvider)
-        val movieData = getStringProp(loaded, "getDataUrl") ?: return emptyList()
-        val title = getStringProp(loaded, "getName") ?: anime.title
-        return listOf(
-            AnimeEpisode(
-                id = "${descriptor.id}:$movieData",
-                url = movieData,
-                name = title,
-                episodeNumber = 1f
-            )
-        )
+        val loaded = delegate.load(url)
+        lastLoaded = if (loaded != null) CachedLoad(url, loaded, now) else null
+        return loaded
     }
 
     override suspend fun resolveStreams(episode: AnimeEpisode): List<StreamCandidate> {
         val collected = mutableListOf<StreamCandidate>()
         val collectedSubtitles = mutableListOf<SubtitleTrack>()
-        val subtitleCallback: (Any?) -> Unit = { sub ->
-            if (sub != null) {
-                val url = getStringProp(sub, "getUrl")
-                val lang = getStringProp(sub, "getLang") ?: "und"
-                if (!url.isNullOrBlank()) {
-                    collectedSubtitles += SubtitleTrack(url = url, language = lang)
+
+        delegate.loadLinks(
+            data = episode.url,
+            isCasting = false,
+            subtitleCallback = { sub ->
+                if (sub.url.isNotBlank()) {
+                    collectedSubtitles += SubtitleTrack(
+                        url = sub.url,
+                        language = sub.lang.ifBlank { "und" }
+                    )
                 }
-            }
-        }
-        val linkCallback: (Any?) -> Unit = { link ->
-            if (link != null) {
-                val url = getStringProp(link, "getUrl")
-                if (!url.isNullOrBlank()) {
-                    val quality = invokeNoArg(link, "getQuality")?.toString() ?: "Unknown"
-                    val isM3u8 = (invokeNoArg(link, "isM3u8") as? Boolean) ?: false
-                    val typeName = invokeNoArg(link, "getType")?.toString().orEmpty().uppercase()
-                    val type = when {
-                        isM3u8 || typeName == "M3U8" || url.lowercase().contains(".m3u8") -> StreamType.HLS
-                        typeName == "DASH" || url.lowercase().contains(".mpd") -> StreamType.DASH
-                        typeName == "VIDEO" || url.lowercase().contains(".mp4") -> StreamType.PROGRESSIVE
-                        else -> StreamType.UNKNOWN
+            },
+            callback = { link ->
+                if (link.url.isNotBlank()) {
+                    val streamType = when (link.type) {
+                        ExtractorLinkType.M3U8 -> StreamType.HLS
+                        ExtractorLinkType.DASH -> StreamType.DASH
+                        ExtractorLinkType.VIDEO -> StreamType.PROGRESSIVE
+                        else -> inferStreamType(link.url)
                     }
-                    val headers = buildMap<String, String> {
-                        val rawHeaders = invokeNoArg(link, "getHeaders") as? Map<*, *>
-                        rawHeaders?.forEach { (k, v) ->
-                            if (k != null && v != null) put(k.toString(), v.toString())
-                        }
-                        val referer = getStringProp(link, "getReferer")
-                        if (!referer.isNullOrBlank() && !containsKey("Referer")) {
-                            put("Referer", referer)
-                        }
-                    }
+                    // ExtractorLink.getAllHeaders() (library-android:4.9.1) merges link.headers and link.referer.
+                    val headers = link.getAllHeaders()
+                    val audioTracks = link.audioTracks
+                        .filter { it.url.isNotBlank() }
+                        .map { af -> AudioTrack(url = af.url, language = "und") }
                     collected += StreamCandidate(
-                        url = url,
-                        quality = quality,
-                        streamType = type,
+                        url = link.url,
+                        quality = if (link.quality > 0) "${link.quality}p" else link.name,
+                        streamType = streamType,
                         headers = headers,
                         subtitles = collectedSubtitles.toList(),
+                        audioTracks = audioTracks,
                         language = descriptor.language
                     )
                 }
             }
-        }
-        invokeSuspend("loadLinks", arrayOf(episode.url, false, subtitleCallback, linkCallback))
+        )
+
         return if (collectedSubtitles.isNotEmpty()) {
             collected.map { it.copy(subtitles = collectedSubtitles.toList()) }
         } else {
@@ -208,82 +233,192 @@ class CloudStreamAnimeAdapter(
         }
     }
 
-    private fun mapSearchResponseList(listObj: Any): MediaPage<AnimeSummary> {
-        val rawItems = (invokeNoArg(listObj, "getItems") as? List<*>)
-            ?: (listObj as? List<*>)
-            ?: emptyList<Any>()
-        val hasNext = (invokeNoArg(listObj, "getHasNext") as? Boolean) ?: false
-        return MediaPage(items = mapSearchResponses(rawItems), hasNextPage = hasNext)
-    }
+    companion object {
+        private const val LOAD_CACHE_TTL_MS = 60_000L
 
-    private fun mapSearchResponses(raw: List<*>): List<AnimeSummary> {
-        return raw.filterNotNull().mapNotNull { item ->
-            val url = getStringProp(item, "getUrl") ?: return@mapNotNull null
-            AnimeSummary(
-                id = "${descriptor.id}:$url",
-                url = url,
-                title = getStringProp(item, "getName") ?: "Untitled",
-                thumbnailUrl = getStringProp(item, "getPosterUrl"),
-                sourceId = descriptor.id
-            )
+        private fun scoreToTenScale(score: Score?): Float? {
+            if (score == null) return null
+            val value = runCatching { score.toFloat(10) }.getOrNull() ?: return null
+            return if (value.isFinite() && value > 0f) value.coerceAtMost(10f) else null
         }
-    }
 
-    private fun buildMainPageRequest(): Any {
-        val existingMainPage = invokeNoArg(delegate, "getMainPage") as? List<*>
-        val first = existingMainPage?.firstOrNull()
-        val firstName = first?.let { getStringProp(it, "getName") } ?: "Featured"
-        val firstData = first?.let { getStringProp(it, "getData") } ?: ""
-        val horizontal = first?.let { invokeNoArg(it, "getHorizontalImages") as? Boolean } ?: false
-
-        val cls = Class.forName(
-            "com.lagradost.cloudstream3.MainPageRequest",
-            false,
-            delegateClass.classLoader
-        )
-        val ctor = cls.constructors.firstOrNull { it.parameterCount == 3 }
-            ?: throw NoSuchMethodException("MainPageRequest(name, data, horizontalImages) constructor not found")
-        return ctor.newInstance(firstName, firstData, horizontal)
-    }
-
-    private fun invokeNoArg(target: Any, methodName: String): Any? = try {
-        target::class.java.methods.firstOrNull { it.name == methodName && it.parameterCount == 0 }?.invoke(target)
-    } catch (_: Throwable) {
-        null
-    }
-
-    private fun getStringProp(target: Any, getter: String): String? = invokeNoArg(target, getter)?.toString()
-
-    private fun findSuspendMethod(methodName: String, paramTypes: Array<Class<*>?>): java.lang.reflect.Method? {
-        return delegateClass.methods.firstOrNull { method ->
-            if (method.name != methodName || method.parameterCount != paramTypes.size + 1) return@firstOrNull false
-            if (method.parameterTypes.last() != Continuation::class.java) return@firstOrNull false
-            paramTypes.indices.all { i ->
-                val expected = paramTypes[i]
-                expected == null || method.parameterTypes[i] == expected
+        internal fun mapSearchResponses(
+            sourceId: String,
+            list: List<SearchResponse>,
+            category: String? = null
+        ): List<AnimeSummary> {
+            return list.mapNotNull { item ->
+                if (item.url.isBlank()) return@mapNotNull null
+                AnimeSummary(
+                    id = "$sourceId:${item.url}",
+                    url = item.url,
+                    title = item.name.ifBlank { "Untitled" },
+                    thumbnailUrl = item.posterUrl,
+                    sourceId = sourceId,
+                    mediaType = item.type?.name,
+                    category = category,
+                    score = scoreToTenScale(item.score),
+                    posterHeaders = item.posterHeaders.orEmpty()
+                )
             }
         }
-    }
 
-    private suspend fun invokeSuspend(methodName: String, args: Array<Any?>): Any? {
-        val method = delegateClass.methods.firstOrNull {
-            it.name == methodName && it.parameterCount == args.size + 1 &&
-                it.parameterTypes.last() == Continuation::class.java
-        } ?: throw UnsupportedOperationException("Method '$methodName' (suspend) not found on ${delegateClass.name}")
-        return invokeSuspendMethod(method, args)
-    }
-
-    private suspend fun invokeSuspendMethod(method: java.lang.reflect.Method, args: Array<Any?>): Any? {
-        return suspendCoroutine { cont ->
-            try {
-                val result = method.invoke(delegate, *(args + cont))
-                if (result !== kotlin.coroutines.intrinsics.COROUTINE_SUSPENDED) {
-                    cont.resumeWith(Result.success(result))
+        internal fun mapLoadResponseToDetails(
+            sourceId: String,
+            anime: AnimeSummary,
+            loaded: LoadResponse
+        ): AnimeDetails {
+            val episodeResp = loaded as? EpisodeResponse
+            val showStatus = episodeResp?.showStatus?.name
+            val nextAiring = episodeResp?.nextAiring?.let { na ->
+                if (na.unixTime > 0L) {
+                    AnimeNextAiring(
+                        episode = na.episode,
+                        unixTimeSeconds = na.unixTime,
+                        season = na.season
+                    )
+                } else null
+            }
+            val seasonNames = episodeResp?.seasonNames
+                .orEmpty()
+                .mapNotNull { s ->
+                    val name = s.name?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                    s.season to name
                 }
-            } catch (e: InvocationTargetException) {
-                cont.resumeWith(Result.failure(e.targetException ?: e))
-            } catch (t: Throwable) {
-                cont.resumeWith(Result.failure(t))
+                .toMap()
+            val altTitles = (loaded as? AnimeLoadResponse)?.synonyms
+                .orEmpty()
+                .filter { it.isNotBlank() && !it.equals(loaded.name, ignoreCase = true) }
+                .distinct()
+            val actors = loaded.actors.orEmpty().mapNotNull { ad ->
+                val name = ad.actor.name.trim()
+                if (name.isEmpty()) return@mapNotNull null
+                AnimeActor(
+                    name = name,
+                    imageUrl = ad.actor.image?.takeIf { it.isNotBlank() },
+                    role = ad.role?.name,
+                    roleString = ad.roleString?.takeIf { it.isNotBlank() },
+                    voiceActorName = ad.voiceActor?.name?.takeIf { it.isNotBlank() },
+                    voiceActorImageUrl = ad.voiceActor?.image?.takeIf { it.isNotBlank() }
+                )
+            }
+            val trailers = loaded.trailers.mapNotNull { tr ->
+                if (tr.extractorUrl.isBlank()) return@mapNotNull null
+                AnimeTrailer(
+                    url = tr.extractorUrl,
+                    referer = tr.referer?.takeIf { it.isNotBlank() },
+                    isRaw = tr.raw,
+                    headers = tr.headers
+                )
+            }
+            val recommendations = loaded.recommendations
+                ?.let { mapSearchResponses(sourceId, it) }
+                .orEmpty()
+                .distinctBy { it.id }
+
+            return AnimeDetails(
+                id = anime.id,
+                url = loaded.url,
+                title = loaded.name,
+                description = loaded.plot,
+                genres = loaded.tags.orEmpty().filter { it.isNotBlank() },
+                status = showStatus,
+                thumbnailUrl = loaded.posterUrl ?: anime.thumbnailUrl,
+                backgroundPosterUrl = loaded.backgroundPosterUrl?.takeIf { it.isNotBlank() },
+                logoUrl = loaded.logoUrl?.takeIf { it.isNotBlank() },
+                alternativeTitles = altTitles,
+                year = loaded.year?.takeIf { it > 0 },
+                score = scoreToTenScale(loaded.score),
+                contentRating = loaded.contentRating?.takeIf { it.isNotBlank() },
+                durationMinutes = loaded.duration?.takeIf { it > 0 },
+                comingSoon = loaded.comingSoon,
+                posterHeaders = loaded.posterHeaders.orEmpty(),
+                actors = actors,
+                recommendations = recommendations,
+                trailers = trailers,
+                nextAiring = nextAiring,
+                seasonNames = seasonNames,
+                sourceId = sourceId,
+                mediaType = loaded.type?.name ?: anime.mediaType
+            )
+        }
+
+        internal fun mapLoadResponseToEpisodes(
+            sourceId: String,
+            loaded: LoadResponse
+        ): List<AnimeEpisode> {
+            return when (loaded) {
+                is AnimeLoadResponse -> {
+                    // Preserve all DubStatus variants (Sub, Dub, etc.) with deterministic ordering
+                    // across DubStatus, season, and episode number regardless of map insertion order.
+                    loaded.episodes.entries.flatMap { (dubStatus, list) ->
+                        mapEpisodeList(sourceId, list, dubStatus = dubStatus.name)
+                    }.sortedWith(
+                        compareBy(
+                            { it.dubStatus ?: "" },
+                            { it.season ?: 0 },
+                            { it.episodeNumber ?: Float.MAX_VALUE }
+                        )
+                    )
+                }
+                is TvSeriesLoadResponse -> mapEpisodeList(sourceId, loaded.episodes, dubStatus = null)
+                is MovieLoadResponse -> {
+                    val dataUrl = loaded.dataUrl
+                    if (dataUrl.isBlank()) {
+                        emptyList()
+                    } else {
+                        // Do NOT invent fake episode numbers or seasons for MovieLoadResponse.
+                        listOf(
+                            AnimeEpisode(
+                                id = "$sourceId:movie:$dataUrl",
+                                url = dataUrl,
+                                name = "[Movie] ${loaded.name}",
+                                episodeNumber = null,
+                                season = null
+                            )
+                        )
+                    }
+                }
+                else -> emptyList()
+            }
+        }
+
+        private fun mapEpisodeList(
+            sourceId: String,
+            episodes: List<Episode>,
+            dubStatus: String?
+        ): List<AnimeEpisode> {
+            return episodes.mapIndexedNotNull { index, ep ->
+                if (ep.data.isBlank()) return@mapIndexedNotNull null
+                val number = ep.episode?.toFloat()
+                val labelPrefix = if (!dubStatus.isNullOrBlank()) "[$dubStatus] " else ""
+                val seasonPrefix = if (ep.season != null && ep.season!! > 0) "S${ep.season} " else ""
+                val baseName = ep.name?.takeIf { it.isNotBlank() }
+                    ?: "Episode ${ep.episode ?: (index + 1)}"
+                AnimeEpisode(
+                    id = "$sourceId:${dubStatus ?: "default"}:${ep.data}",
+                    url = ep.data,
+                    name = "$labelPrefix$seasonPrefix$baseName",
+                    displayTitle = baseName,
+                    episodeNumber = number,
+                    season = ep.season,
+                    dubStatus = dubStatus,
+                    thumbnailUrl = ep.posterUrl?.takeIf { it.isNotBlank() },
+                    description = ep.description?.takeIf { it.isNotBlank() },
+                    durationMinutes = ep.runTime?.takeIf { it > 0 },
+                    score = scoreToTenScale(ep.score),
+                    uploadDateEpochMs = ep.date ?: 0L
+                )
+            }.sortedWith(compareBy({ it.dubStatus ?: "" }, { it.season ?: 0 }, { it.episodeNumber ?: Float.MAX_VALUE }))
+        }
+
+        internal fun inferStreamType(url: String): StreamType {
+            val lower = url.lowercase().substringBefore('?')
+            return when {
+                lower.endsWith(".m3u8") || lower.contains(".m3u8") -> StreamType.HLS
+                lower.endsWith(".mpd") || lower.contains(".mpd") -> StreamType.DASH
+                lower.endsWith(".mp4") || lower.endsWith(".webm") || lower.endsWith(".mkv") -> StreamType.PROGRESSIVE
+                else -> StreamType.UNKNOWN
             }
         }
     }

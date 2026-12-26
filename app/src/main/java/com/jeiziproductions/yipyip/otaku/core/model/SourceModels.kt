@@ -40,6 +40,7 @@ data class SourceDescriptor(
     val supportsPopular: Boolean = false,
     val supportsLatest: Boolean = false,
     val supportsMainPage: Boolean = false,
+    val supportsQuickSearch: Boolean = false,
     val unavailableReason: String? = null
 )
 
@@ -50,12 +51,39 @@ data class MediaPage<T>(
 
 // Anime domain models
 
+data class AnimeActor(
+    val name: String,
+    val imageUrl: String? = null,
+    val role: String? = null,
+    val roleString: String? = null,
+    val voiceActorName: String? = null,
+    val voiceActorImageUrl: String? = null
+)
+
+data class AnimeNextAiring(
+    val episode: Int,
+    val unixTimeSeconds: Long,
+    val season: Int? = null
+)
+
+data class AnimeTrailer(
+    val url: String,
+    val referer: String? = null,
+    val isRaw: Boolean = false,
+    val headers: Map<String, String> = emptyMap()
+)
+
 data class AnimeSummary(
     val id: String,
     val url: String,
     val title: String,
     val thumbnailUrl: String? = null,
-    val sourceId: String
+    val sourceId: String,
+    val mediaType: String? = null,
+    val category: String? = null,
+    val relationType: String? = null,
+    val score: Float? = null,
+    val posterHeaders: Map<String, String> = emptyMap()
 )
 
 data class AnimeDetails(
@@ -68,14 +96,40 @@ data class AnimeDetails(
     val genres: List<String> = emptyList(),
     val status: String? = null,
     val thumbnailUrl: String? = null,
-    val sourceId: String
+    val backgroundPosterUrl: String? = null,
+    val logoUrl: String? = null,
+    val alternativeTitles: List<String> = emptyList(),
+    val year: Int? = null,
+    val score: Float? = null,
+    val contentRating: String? = null,
+    val durationMinutes: Int? = null,
+    val comingSoon: Boolean = false,
+    val posterHeaders: Map<String, String> = emptyMap(),
+    val actors: List<AnimeActor> = emptyList(),
+    val recommendations: List<AnimeSummary> = emptyList(),
+    val trailers: List<AnimeTrailer> = emptyList(),
+    val nextAiring: AnimeNextAiring? = null,
+    val seasonNames: Map<Int, String> = emptyMap(),
+    val anilistId: Int? = null,
+    val studios: List<String> = emptyList(),
+    val seasonLabel: String? = null,
+    val isAniListOnly: Boolean = false,
+    val sourceId: String,
+    val mediaType: String? = null
 )
 
 data class AnimeEpisode(
     val id: String,
     val url: String,
     val name: String,
+    val displayTitle: String? = null,
     val episodeNumber: Float? = null,
+    val season: Int? = null,
+    val dubStatus: String? = null,
+    val thumbnailUrl: String? = null,
+    val description: String? = null,
+    val durationMinutes: Int? = null,
+    val score: Float? = null,
     val uploadDateEpochMs: Long = 0L,
     val scanlator: String? = null
 )

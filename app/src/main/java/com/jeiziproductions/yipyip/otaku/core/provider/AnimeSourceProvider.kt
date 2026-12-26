@@ -15,6 +15,8 @@ interface AnimeSourceProvider {
 
     suspend fun searchAnime(query: String, page: Int = 1): MediaPage<AnimeSummary>
 
+    suspend fun quickSearchAnime(query: String): List<AnimeSummary> = emptyList()
+
     suspend fun getPopularAnime(page: Int = 1): MediaPage<AnimeSummary> {
         throw UnsupportedOperationException("${descriptor.name} does not support popular listings")
     }

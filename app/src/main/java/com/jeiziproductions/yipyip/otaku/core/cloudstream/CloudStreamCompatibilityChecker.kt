@@ -130,9 +130,16 @@ class CloudStreamCompatibilityChecker(
 
         val REQUIRED_HOST_RUNTIME_CLASSES = listOf(
             "com.lagradost.cloudstream3.MainAPI",
+            "com.lagradost.cloudstream3.MainAPIKt",
             "com.lagradost.cloudstream3.plugins.BasePlugin",
+            "com.lagradost.cloudstream3.plugins.Plugin",
             "com.lagradost.cloudstream3.plugins.CloudstreamPlugin",
-            "com.lagradost.cloudstream3.utils.ExtractorLink"
+            "com.lagradost.cloudstream3.utils.ExtractorLink",
+            "kotlin.collections.SetsKt",
+            "kotlin.collections.CollectionsKt",
+            "kotlin.jvm.internal.Intrinsics",
+            "kotlin.jvm.internal.Reflection",
+            "kotlin.reflect.jvm.internal.ReflectionFactoryImpl"
         )
 
         private fun defaultClassExists(className: String): Boolean {

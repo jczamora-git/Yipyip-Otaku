@@ -1,7 +1,10 @@
 *.iml
+.gradle/
 .gradle
 /local.properties
+local.properties
 /.idea
+.idea/
 .DS_Store
 /build
 build/
@@ -9,5 +12,21 @@ app/build/
 /captures
 .externalNativeBuild
 .cxx
-local.properties
 .kodok/
+.kotlin/
+
+# Signing & Secrets (NEVER commit)
+*.jks
+*.keystore
+*.p12
+*.pfx
+signing.properties
+.env
+.env.*
+secrets/
+
+# Temporary APK / build artifacts
+*.apk
+*.aab
+*.idsig
+SHA256SUMS.txt

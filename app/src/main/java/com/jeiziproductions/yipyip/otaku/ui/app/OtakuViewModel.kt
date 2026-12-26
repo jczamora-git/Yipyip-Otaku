@@ -1,0 +1,2104 @@
+package com.jeiziproductions.yipyip.otaku.ui.app
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import com.jeiziproductions.yipyip.otaku.core.anilist.ANILIST_GENRES
+import com.jeiziproductions.yipyip.otaku.core.anilist.AniListAiringEntry
+import com.jeiziproductions.yipyip.otaku.core.anilist.AniListCatalogCategory
+import com.jeiziproductions.yipyip.otaku.core.anilist.AniListClient
+import com.jeiziproductions.yipyip.otaku.core.anilist.AniListMedia
+import com.jeiziproductions.yipyip.otaku.core.anilist.AniListResult
+import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamEngineStatus
+import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamPluginEntry
+import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamRepo
+import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamRepositoryManager
+import com.jeiziproductions.yipyip.otaku.core.error.SourceError
+import com.jeiziproductions.yipyip.otaku.core.error.SourceErrorCategory
+import com.jeiziproductions.yipyip.otaku.core.error.SourceResult
+import com.jeiziproductions.yipyip.otaku.core.library.AnimePlaybackPreferences
+import com.jeiziproductions.yipyip.otaku.core.library.EpisodeProgressEntry
+import com.jeiziproductions.yipyip.otaku.core.library.LibraryStatus
+import com.jeiziproductions.yipyip.otaku.core.library.MatchMethod
+import com.jeiziproductions.yipyip.otaku.core.library.OtakuLibraryStore
+import com.jeiziproductions.yipyip.otaku.core.library.PlayerPreferences
+import com.jeiziproductions.yipyip.otaku.core.library.ProviderSourceLink
+import com.jeiziproductions.yipyip.otaku.core.library.SavedAnimeEntry
+import com.jeiziproductions.yipyip.otaku.core.library.SubtitleAppearancePrefs
+import com.jeiziproductions.yipyip.otaku.core.library.WatchHistoryEntry
+import com.jeiziproductions.yipyip.otaku.core.matching.AutoMatchOutcome
+import com.jeiziproductions.yipyip.otaku.core.matching.SourceMatcher
+import com.jeiziproductions.yipyip.otaku.core.model.AnimeDetails
+import com.jeiziproductions.yipyip.otaku.core.model.AnimeEpisode
+import com.jeiziproductions.yipyip.otaku.core.model.AnimeSummary
+import com.jeiziproductions.yipyip.otaku.core.model.SourceDescriptor
+import com.jeiziproductions.yipyip.otaku.core.model.SourceKind
+import com.jeiziproductions.yipyip.otaku.core.model.StreamCandidate
+import com.jeiziproductions.yipyip.otaku.core.routing.SourceRegistry
+import com.jeiziproductions.yipyip.otaku.core.routing.SourceRouter
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuTab
+import com.jeiziproductions.yipyip.otaku.ui.screens.LibraryCategory
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+sealed interface OtakuOverlay {
+    data object AnimeDetailsRoute : OtakuOverlay
+    data object PlayerRoute : OtakuOverlay
+    data object DiagnosticsRoute : OtakuOverlay
+    data object BrowseResultsRoute : OtakuOverlay
+    data object DiscoverySeeAllRoute : OtakuOverlay
+    data object GenresRoute : OtakuOverlay
+    data object AiringCalendarRoute : OtakuOverlay
+    data object LibraryCategoryRoute : OtakuOverlay
+    data object ExtensionsRoute : OtakuOverlay
+    data object SettingsRoute : OtakuOverlay
+    data object SubtitleSettingsRoute : OtakuOverlay
+    data object AboutRoute : OtakuOverlay
+    data class HelpRoute(val topic: com.jeiziproductions.yipyip.otaku.ui.screens.HelpTopic) : OtakuOverlay
+}
+
+data class AniListFeedState(
+    val items: List<AniListMedia> = emptyList(),
+    val isLoading: Boolean = false,
+    val error: String? = null,
+    val page: Int = 1,
+    val hasNextPage: Boolean = false
+)
+
+data class ProviderSearchGroup(
+    val source: SourceDescriptor,
+    val items: List<AnimeSummary> = emptyList(),
+    val hasNextPage: Boolean = false,
+    val isLoading: Boolean = false,
+    val error: String? = null
+)
+
+data class OtakuAppState(
+    val selectedTab: OtakuTab = OtakuTab.HOME,
+    val overlayStack: List<OtakuOverlay> = emptyList(),
+
+    // Sources & CloudStream repository layer
+    val animeSources: List<SourceDescriptor> = emptyList(),
+    val selectedSource: SourceDescriptor? = null,
+    val repositories: List<CloudStreamRepo> = emptyList(),
+    val plugins: List<CloudStreamPluginEntry> = emptyList(),
+    val engineStatus: CloudStreamEngineStatus = CloudStreamEngineStatus(),
+    val isExtensionsBusy: Boolean = false,
+    val repoUrlInput: String = "",
+
+    // Search
+    val searchQuery: String = "",
+    val searchAllSources: Boolean = true,
+    val searchResults: List<AnimeSummary> = emptyList(),
+    val searchPage: Int = 1,
+    val hasNextSearchPage: Boolean = false,
+    val isSearching: Boolean = false,
+    val isLoadingMoreSearch: Boolean = false,
+    val searchError: String? = null,
+    val searchAttempted: Boolean = false,
+    val searchHistory: List<String> = emptyList(),
+    val quickSuggestions: List<AnimeSummary> = emptyList(),
+    val aniListSuggestions: List<AniListMedia> = emptyList(),
+    val isLoadingSuggestions: Boolean = false,
+    val multiSourceResults: List<ProviderSearchGroup> = emptyList(),
+    val isMultiSearching: Boolean = false,
+
+    // AniList Discovery Home feeds
+    val trendingFeed: AniListFeedState = AniListFeedState(),
+    val popularFeed: AniListFeedState = AniListFeedState(),
+    val topRatedFeed: AniListFeedState = AniListFeedState(),
+    val seasonalFeed: AniListFeedState = AniListFeedState(),
+    val recentlyAiredFeed: AniListFeedState = AniListFeedState(),
+    val seasonalLabel: String = "",
+    val airingSchedule: List<AniListAiringEntry> = emptyList(),
+    val isLoadingAiring: Boolean = false,
+    val airingError: String? = null,
+    val isRefreshingDiscovery: Boolean = false,
+    val lastDiscoveryUpdatedMs: Long = 0L,
+
+    // Discovery See All grid
+    val seeAllCategory: AniListCatalogCategory = AniListCatalogCategory.TRENDING,
+    val seeAllFeed: AniListFeedState = AniListFeedState(),
+    val isLoadingMoreSeeAll: Boolean = false,
+
+    // Genres browse screen
+    val selectedGenre: String = ANILIST_GENRES.first(),
+    val selectedGenres: Set<String> = setOf(ANILIST_GENRES.first()),
+    val isMultiGenreMode: Boolean = false,
+    val genreFeed: AniListFeedState = AniListFeedState(),
+    val isLoadingMoreGenre: Boolean = false,
+
+    // AniList enrichment & Find Sources (for AniList-only items)
+    val currentAniListMedia: AniListMedia? = null,
+    val isEnrichingDetails: Boolean = false,
+    val showCorrectMatchSheet: Boolean = false,
+    val correctMatchQuery: String = "",
+    val correctMatchResults: List<AniListMedia> = emptyList(),
+    val isSearchingCorrectMatch: Boolean = false,
+    val showFindSourcesSheet: Boolean = false,
+    val findSourceQuery: String = "",
+    val findSourceGroups: List<ProviderSearchGroup> = emptyList(),
+    val isFindingSources: Boolean = false,
+    val isAutoMatchingSource: Boolean = false,
+    val currentSourceLink: ProviderSourceLink? = null,
+    val isLinkedSourceUnavailable: Boolean = false,
+
+    // Browse / View All results grid (uses searchAnime, never getMainPage)
+    val browseSource: SourceDescriptor? = null,
+    val browseQuery: String = "",
+    val browseResults: List<AnimeSummary> = emptyList(),
+    val browsePage: Int = 1,
+    val browseHasNextPage: Boolean = false,
+    val isLoadingBrowse: Boolean = false,
+    val isLoadingMoreBrowse: Boolean = false,
+    val browseError: String? = null,
+
+    // Details & Episodes
+    val currentAnime: AnimeSummary? = null,
+    val currentSourceName: String = "",
+    val animeDetails: AnimeDetails? = null,
+    val episodes: List<AnimeEpisode> = emptyList(),
+    val isLoadingDetails: Boolean = false,
+    val isLoadingEpisodes: Boolean = false,
+    val detailsError: String? = null,
+    val detailsErrorInfo: SourceError? = null,
+    val episodesError: String? = null,
+    val episodesErrorInfo: SourceError? = null,
+
+    // In-details source switcher (Dantotsu-inspired)
+    val showSourceSwitcher: Boolean = false,
+    val switchTargetSource: SourceDescriptor? = null,
+    val switchSearchResults: List<AnimeSummary> = emptyList(),
+    val isSearchingAlternateSource: Boolean = false,
+    val switchSourceError: String? = null,
+
+    // Stream resolution & Player
+    val resolvingEpisode: AnimeEpisode? = null,
+    val resolvedStreams: List<StreamCandidate> = emptyList(),
+    val streamResolutionError: String? = null,
+    val showStreamPicker: Boolean = false,
+    val activeEpisode: AnimeEpisode? = null,
+    val activeStream: StreamCandidate? = null,
+    val activeDubFilter: String? = null,
+    val activeSeasonFilter: Int? = null,
+    val resumePositionMs: Long = 0L,
+
+    // Library & Preferences
+    val savedAnime: List<SavedAnimeEntry> = emptyList(),
+    val watchHistory: List<WatchHistoryEntry> = emptyList(),
+    val selectedLibraryCategory: LibraryCategory = LibraryCategory.WATCHING,
+    val episodeProgress: Map<String, EpisodeProgressEntry> = emptyMap(),
+    val playerPrefs: PlayerPreferences = PlayerPreferences(),
+    val currentAnimePlaybackPrefs: AnimePlaybackPreferences = AnimePlaybackPreferences(),
+    val subtitleOffsets: Map<String, Long> = emptyMap()
+) {
+    val activeOverlay: OtakuOverlay? get() = overlayStack.lastOrNull()
+    val continueWatching: List<WatchHistoryEntry> get() = watchHistory.filterNot { it.isCompleted }
+    val recentlyWatched: List<WatchHistoryEntry> get() = watchHistory
+    val currentSavedEntry: SavedAnimeEntry?
+        get() {
+            val animeId = currentAnime?.id
+            val anilistId = animeDetails?.anilistId ?: currentAniListMedia?.id
+            return savedAnime.firstOrNull {
+                (animeId != null && it.id == animeId) || (anilistId != null && it.anilistId == anilistId)
+            }
+        }
+    val isCurrentAnimeSaved: Boolean get() = currentSavedEntry != null
+    val isCurrentAnimeFavorite: Boolean get() = currentSavedEntry?.isFavorite == true
+
+    /**
+     * Up Next episodes strictly filtered to the active Sub/Dub variant and season.
+     * Falls back to retaining valid unclassified episodes rather than returning an empty list.
+     */
+    val upNextEpisodes: List<AnimeEpisode>
+        get() {
+            val all = episodes.distinctBy { it.id }
+            if (all.isEmpty()) return emptyList()
+            val dub = activeDubFilter ?: activeEpisode?.dubStatus
+            val dubFiltered = if (!dub.isNullOrBlank()) {
+                val matching = all.filter { it.dubStatus.equals(dub, ignoreCase = true) }
+                if (matching.isNotEmpty()) matching else all
+            } else {
+                all
+            }
+            val season = activeSeasonFilter
+            return if (season != null && season > 0) {
+                val matchingSeason = dubFiltered.filter { it.season == season }
+                if (matchingSeason.isNotEmpty()) matchingSeason else dubFiltered
+            } else {
+                dubFiltered
+            }
+        }
+}
+
+class OtakuViewModel(
+    private val cloudStreamManager: CloudStreamRepositoryManager,
+    private val router: SourceRouter,
+    private val libraryStore: OtakuLibraryStore,
+    private val aniListClient: AniListClient
+) : ViewModel() {
+
+    private val localState = MutableStateFlow(OtakuAppState(seasonalLabel = aniListClient.currentSeason().label))
+    private var searchJob: Job? = null
+    private var quickSearchJob: Job? = null
+    private var browseJob: Job? = null
+    private var enrichJob: Job? = null
+    private var findSourcesJob: Job? = null
+    private var findSourcesDebounceJob: Job? = null
+    private var correctMatchJob: Job? = null
+    private var autoMatchJob: Job? = null
+    private var genreJob: Job? = null
+    // In-memory cache of ambiguous/empty auto-match results: anilistId -> checkedAtMs
+    private val autoMatchNegativeCache = mutableMapOf<Int, Long>()
+
+    val uiState: StateFlow<OtakuAppState> = combine(
+        localState,
+        combine(cloudStreamManager.repositories, cloudStreamManager.plugins, cloudStreamManager.isBusy) { r, p, b ->
+            Triple(r, p, b)
+        },
+        combine(cloudStreamManager.engineStatus, router.registrySnapshot) { status, snap ->
+            Pair(status, snap)
+        },
+        combine(
+            combine(libraryStore.savedAnime, libraryStore.watchHistory, libraryStore.episodeProgress) { s, h, ep ->
+                Triple(s, h, ep)
+            },
+            libraryStore.searchHistory,
+            libraryStore.playerPrefs,
+            libraryStore.animePlaybackPrefs,
+            libraryStore.subtitleOffsets
+        ) { histTriple, searches, prefs, animePrefsMap, subOffsets ->
+            LibraryTuple(histTriple.first, histTriple.second, histTriple.third, searches, prefs, animePrefsMap, subOffsets)
+        }
+    ) { local, csTriple, enginePair, lib ->
+        val (repos, plugins, csBusy) = csTriple
+        val (engineStatus, snap) = enginePair
+        val animeSources = snap.animeDescriptors
+        val selectedId = router.selectedSourceId.value
+        val resolvedSelected = animeSources.firstOrNull { it.id == selectedId }
+            ?: animeSources.firstOrNull()
+        if (resolvedSelected != null && selectedId != resolvedSelected.id) {
+            router.selectSource(resolvedSelected.id)
+        }
+        val activeAnimePrefs = local.currentAnime?.id?.let { lib.animePrefsMap[it] } ?: AnimePlaybackPreferences()
+        local.copy(
+            animeSources = animeSources,
+            selectedSource = resolvedSelected,
+            repositories = repos,
+            plugins = plugins,
+            engineStatus = engineStatus,
+            isExtensionsBusy = csBusy,
+            savedAnime = lib.saved,
+            watchHistory = lib.history,
+            episodeProgress = lib.episodeProgress,
+            searchHistory = lib.searches,
+            playerPrefs = lib.prefs,
+            currentAnimePlaybackPrefs = activeAnimePrefs,
+            subtitleOffsets = lib.subtitleOffsets
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(5_000L),
+        initialValue = OtakuAppState()
+    )
+
+    private data class LibraryTuple(
+        val saved: List<SavedAnimeEntry>,
+        val history: List<WatchHistoryEntry>,
+        val episodeProgress: Map<String, EpisodeProgressEntry>,
+        val searches: List<String>,
+        val prefs: PlayerPreferences,
+        val animePrefsMap: Map<String, AnimePlaybackPreferences>,
+        val subtitleOffsets: Map<String, Long>
+    )
+
+    init {
+        viewModelScope.launch {
+            cloudStreamManager.ensureDefaultRepositoryInitialized()
+        }
+        loadDiscoveryFeeds(forceRefresh = false)
+    }
+
+    fun refreshDiscovery() {
+        loadDiscoveryFeeds(forceRefresh = true)
+    }
+
+    private fun loadDiscoveryFeeds(forceRefresh: Boolean) {
+        if (forceRefresh) {
+            localState.update { it.copy(isRefreshingDiscovery = true) }
+        }
+        fetchHomeFeed(AniListCatalogCategory.TRENDING, forceRefresh) { feed ->
+            localState.update { it.copy(trendingFeed = feed) }
+        }
+        fetchHomeFeed(AniListCatalogCategory.POPULAR, forceRefresh) { feed ->
+            localState.update { it.copy(popularFeed = feed) }
+        }
+        fetchHomeFeed(AniListCatalogCategory.TOP_RATED, forceRefresh) { feed ->
+            localState.update { it.copy(topRatedFeed = feed) }
+        }
+        fetchHomeFeed(AniListCatalogCategory.SEASONAL, forceRefresh) { feed ->
+            localState.update { it.copy(seasonalFeed = feed) }
+        }
+        fetchHomeFeed(AniListCatalogCategory.RECENTLY_AIRED, forceRefresh) { feed ->
+            localState.update { it.copy(recentlyAiredFeed = feed) }
+        }
+        loadAiringCalendar(forceRefresh = forceRefresh)
+        if (forceRefresh) {
+            viewModelScope.launch {
+                delay(600L)
+                localState.update {
+                    it.copy(
+                        isRefreshingDiscovery = false,
+                        lastDiscoveryUpdatedMs = aniListClient.lastFetchedAtMs
+                    )
+                }
+            }
+        }
+    }
+
+    private fun fetchHomeFeed(
+        category: AniListCatalogCategory,
+        forceRefresh: Boolean = false,
+        apply: (AniListFeedState) -> Unit
+    ) {
+        val existing = when (category) {
+            AniListCatalogCategory.TRENDING -> localState.value.trendingFeed
+            AniListCatalogCategory.POPULAR -> localState.value.popularFeed
+            AniListCatalogCategory.TOP_RATED -> localState.value.topRatedFeed
+            AniListCatalogCategory.SEASONAL -> localState.value.seasonalFeed
+            AniListCatalogCategory.RECENTLY_AIRED -> localState.value.recentlyAiredFeed
+            AniListCatalogCategory.GENRE -> localState.value.genreFeed
+        }
+        if (existing.items.isEmpty()) {
+            apply(AniListFeedState(isLoading = true))
+        }
+        viewModelScope.launch {
+            when (val res = aniListClient.fetchFeed(category, page = 1, perPage = 16, forceRefresh = forceRefresh)) {
+                is AniListResult.Success -> {
+                    apply(
+                        AniListFeedState(
+                            items = res.data.items,
+                            isLoading = false,
+                            error = null,
+                            page = res.data.currentPage,
+                            hasNextPage = res.data.hasNextPage
+                        )
+                    )
+                    if (aniListClient.lastFetchedAtMs > localState.value.lastDiscoveryUpdatedMs) {
+                        localState.update { it.copy(lastDiscoveryUpdatedMs = aniListClient.lastFetchedAtMs) }
+                    }
+                }
+                is AniListResult.Failure -> {
+                    // Preserve existing cached content on refresh failure
+                    apply(
+                        existing.copy(
+                            isLoading = false,
+                            error = res.message
+                        )
+                    )
+                }
+            }
+        }
+    }
+
+    fun openSeeAll(category: AniListCatalogCategory) {
+        val seed = when (category) {
+            AniListCatalogCategory.TRENDING -> localState.value.trendingFeed
+            AniListCatalogCategory.POPULAR -> localState.value.popularFeed
+            AniListCatalogCategory.TOP_RATED -> localState.value.topRatedFeed
+            AniListCatalogCategory.SEASONAL -> localState.value.seasonalFeed
+            AniListCatalogCategory.RECENTLY_AIRED -> localState.value.recentlyAiredFeed
+            AniListCatalogCategory.GENRE -> localState.value.genreFeed
+        }
+        localState.update {
+            it.copy(
+                seeAllCategory = category,
+                seeAllFeed = seed,
+                isLoadingMoreSeeAll = false,
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.DiscoverySeeAllRoute } + OtakuOverlay.DiscoverySeeAllRoute
+            )
+        }
+        if (seed.items.isEmpty() && !seed.isLoading) {
+            loadMoreSeeAll(reset = true)
+        }
+    }
+
+    fun loadMoreSeeAll(reset: Boolean = false) {
+        val state = localState.value
+        val current = state.seeAllFeed
+        if (!reset && (state.isLoadingMoreSeeAll || current.isLoading || !current.hasNextPage)) return
+        val nextPage = if (reset) 1 else current.page + 1
+        viewModelScope.launch {
+            localState.update {
+                if (reset) it.copy(seeAllFeed = AniListFeedState(isLoading = true))
+                else it.copy(isLoadingMoreSeeAll = true)
+            }
+            when (val res = aniListClient.fetchFeed(state.seeAllCategory, page = nextPage, perPage = 24)) {
+                is AniListResult.Success -> localState.update {
+                    val merged = if (reset) res.data.items else (it.seeAllFeed.items + res.data.items).distinctBy { m -> m.id }
+                    it.copy(
+                        seeAllFeed = AniListFeedState(
+                            items = merged,
+                            isLoading = false,
+                            error = null,
+                            page = res.data.currentPage,
+                            hasNextPage = res.data.hasNextPage
+                        ),
+                        isLoadingMoreSeeAll = false
+                    )
+                }
+                is AniListResult.Failure -> localState.update {
+                    it.copy(
+                        seeAllFeed = it.seeAllFeed.copy(isLoading = false, error = res.message),
+                        isLoadingMoreSeeAll = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun openGenres(initialGenre: String? = null) {
+        val targetSet = if (!initialGenre.isNullOrBlank()) {
+            setOf(initialGenre)
+        } else {
+            localState.value.selectedGenres.ifEmpty { setOf(ANILIST_GENRES.first()) }
+        }
+        val mode = if (!initialGenre.isNullOrBlank()) false else localState.value.isMultiGenreMode
+        localState.update {
+            it.copy(
+                selectedGenre = targetSet.first(),
+                selectedGenres = targetSet,
+                isMultiGenreMode = mode,
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.GenresRoute } + OtakuOverlay.GenresRoute
+            )
+        }
+        applyGenreFilters(targetSet, mode)
+    }
+
+    fun selectGenre(genre: String) {
+        applyGenreFilters(setOf(genre), isMultiMode = false)
+    }
+
+    fun applyGenreFilters(genres: Set<String>, isMultiMode: Boolean) {
+        genreJob?.cancel()
+        val normalized = genres.map { it.trim() }.filter { it.isNotEmpty() }.toSet()
+        val queryKey = normalized.sorted().joinToString(",")
+        localState.update {
+            it.copy(
+                selectedGenre = normalized.firstOrNull() ?: "",
+                selectedGenres = normalized,
+                isMultiGenreMode = isMultiMode,
+                genreFeed = AniListFeedState(isLoading = true),
+                isLoadingMoreGenre = false
+            )
+        }
+        genreJob = viewModelScope.launch {
+            when (
+                val res = aniListClient.fetchFeed(
+                    category = AniListCatalogCategory.GENRE,
+                    page = 1,
+                    perPage = 24,
+                    genres = normalized.sorted()
+                )
+            ) {
+                is AniListResult.Success -> {
+                    val currentKey = localState.value.selectedGenres.sorted().joinToString(",")
+                    if (currentKey == queryKey) {
+                        localState.update {
+                            it.copy(
+                                genreFeed = AniListFeedState(
+                                    items = res.data.items,
+                                    isLoading = false,
+                                    error = null,
+                                    page = res.data.currentPage,
+                                    hasNextPage = res.data.hasNextPage
+                                )
+                            )
+                        }
+                    }
+                }
+                is AniListResult.Failure -> {
+                    val currentKey = localState.value.selectedGenres.sorted().joinToString(",")
+                    if (currentKey == queryKey) {
+                        localState.update {
+                            it.copy(genreFeed = AniListFeedState(isLoading = false, error = res.message))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun loadMoreGenre() {
+        val state = localState.value
+        if (state.isLoadingMoreGenre || state.genreFeed.isLoading || !state.genreFeed.hasNextPage) return
+        val genresList = state.selectedGenres.sorted()
+        val queryKey = genresList.joinToString(",")
+        val nextPage = state.genreFeed.page + 1
+        genreJob = viewModelScope.launch {
+            localState.update { it.copy(isLoadingMoreGenre = true) }
+            when (
+                val res = aniListClient.fetchFeed(
+                    category = AniListCatalogCategory.GENRE,
+                    page = nextPage,
+                    perPage = 24,
+                    genres = genresList
+                )
+            ) {
+                is AniListResult.Success -> {
+                    if (localState.value.selectedGenres.sorted().joinToString(",") == queryKey) {
+                        localState.update {
+                            it.copy(
+                                genreFeed = AniListFeedState(
+                                    items = (it.genreFeed.items + res.data.items).distinctBy { m -> m.id },
+                                    isLoading = false,
+                                    error = null,
+                                    page = res.data.currentPage,
+                                    hasNextPage = res.data.hasNextPage
+                                ),
+                                isLoadingMoreGenre = false
+                            )
+                        }
+                    }
+                }
+                is AniListResult.Failure -> localState.update {
+                    it.copy(
+                        genreFeed = it.genreFeed.copy(isLoading = false, error = res.message),
+                        isLoadingMoreGenre = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun openAiringCalendar() {
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.AiringCalendarRoute } + OtakuOverlay.AiringCalendarRoute
+            )
+        }
+        if (localState.value.airingSchedule.isEmpty() && !localState.value.isLoadingAiring) {
+            loadAiringCalendar()
+        }
+    }
+
+    fun loadAiringCalendar(forceRefresh: Boolean = false) {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val endSec = nowSec + (7L * 24L * 3600L)
+        if (localState.value.airingSchedule.isEmpty()) {
+            localState.update { it.copy(isLoadingAiring = true, airingError = null) }
+        }
+        viewModelScope.launch {
+            when (
+                val res = aniListClient.fetchAiringSchedule(
+                    startUnixSeconds = nowSec,
+                    endUnixSeconds = endSec,
+                    page = 1,
+                    perPage = 50,
+                    sortDesc = false,
+                    forceRefresh = forceRefresh
+                )
+            ) {
+                is AniListResult.Success -> localState.update {
+                    it.copy(
+                        airingSchedule = res.data.items,
+                        isLoadingAiring = false,
+                        airingError = null
+                    )
+                }
+                is AniListResult.Failure -> localState.update {
+                    it.copy(
+                        isLoadingAiring = false,
+                        airingError = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    // Navigation
+
+    fun selectTab(tab: OtakuTab) {
+        localState.update { it.copy(selectedTab = tab, overlayStack = emptyList()) }
+    }
+
+    fun openLibraryCategory(category: LibraryCategory) {
+        localState.update {
+            it.copy(
+                selectedLibraryCategory = category,
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.LibraryCategoryRoute } + OtakuOverlay.LibraryCategoryRoute
+            )
+        }
+    }
+
+    fun openDiagnostics() {
+        localState.update { it.copy(overlayStack = it.overlayStack + OtakuOverlay.DiagnosticsRoute) }
+    }
+
+    fun navigateBack(): Boolean {
+        val current = localState.value
+        if (current.showCorrectMatchSheet) {
+            dismissCorrectMatchSheet()
+            return true
+        }
+        if (current.showFindSourcesSheet) {
+            dismissFindSourcesSheet()
+            return true
+        }
+        if (current.showSourceSwitcher) {
+            dismissSourceSwitcher()
+            return true
+        }
+        if (current.showStreamPicker) {
+            dismissStreamPicker()
+            return true
+        }
+        if (current.overlayStack.isNotEmpty()) {
+            localState.update { it.copy(overlayStack = it.overlayStack.dropLast(1)) }
+            return true
+        }
+        if (current.selectedTab != OtakuTab.HOME) {
+            localState.update { it.copy(selectedTab = OtakuTab.HOME) }
+            return true
+        }
+        return false
+    }
+
+    // Sources & Extensions
+
+    fun selectSource(sourceId: String) {
+        searchJob?.cancel()
+        router.selectSource(sourceId)
+        localState.update {
+            it.copy(
+                searchAllSources = false,
+                searchResults = emptyList(),
+                searchPage = 1,
+                hasNextSearchPage = false,
+                searchError = null,
+                searchAttempted = false,
+                quickSuggestions = emptyList()
+            )
+        }
+    }
+
+    fun selectAllSources() {
+        searchJob?.cancel()
+        localState.update {
+            it.copy(
+                searchAllSources = true,
+                searchError = null
+            )
+        }
+    }
+
+    fun updateRepoUrlInput(url: String) {
+        localState.update { it.copy(repoUrlInput = url) }
+    }
+
+    fun addRepository() {
+        val url = localState.value.repoUrlInput.trim()
+        if (url.isEmpty()) return
+        viewModelScope.launch {
+            cloudStreamManager.addAndFetchRepository(url)
+            localState.update { it.copy(repoUrlInput = "") }
+        }
+    }
+
+    fun refreshRepository(url: String) {
+        viewModelScope.launch {
+            cloudStreamManager.refreshRepository(url)
+        }
+    }
+
+    fun downloadPlugin(pluginKey: String) {
+        viewModelScope.launch {
+            cloudStreamManager.downloadAndInspectPlugin(pluginKey)
+        }
+    }
+
+    fun approveAndLoadPlugin(pluginKey: String) {
+        viewModelScope.launch {
+            cloudStreamManager.approveAndLoadPlugin(pluginKey)
+        }
+    }
+
+    fun installAndLoadPlugin(pluginKey: String) {
+        viewModelScope.launch {
+            cloudStreamManager.installAndLoadPlugin(pluginKey)
+        }
+    }
+
+    fun unloadPlugin(pluginKey: String) {
+        viewModelScope.launch {
+            cloudStreamManager.unloadPlugin(pluginKey)
+        }
+    }
+
+    fun removePlugin(pluginKey: String) {
+        viewModelScope.launch {
+            cloudStreamManager.removeDownloadedPlugin(pluginKey)
+        }
+    }
+
+    // Search
+
+    fun updateSearchQuery(query: String) {
+        localState.update { it.copy(searchQuery = query) }
+        quickSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            localState.update { it.copy(aniListSuggestions = emptyList(), quickSuggestions = emptyList(), isLoadingSuggestions = false) }
+            return
+        }
+        quickSearchJob = viewModelScope.launch {
+            localState.update { it.copy(isLoadingSuggestions = true) }
+            delay(400L)
+            when (val res = aniListClient.searchSuggestions(trimmed, page = 1, perPage = 8)) {
+                is AniListResult.Success -> {
+                    if (localState.value.searchQuery.trim() == trimmed) {
+                        localState.update {
+                            it.copy(
+                                aniListSuggestions = res.data.items,
+                                isLoadingSuggestions = false
+                            )
+                        }
+                    }
+                }
+                is AniListResult.Failure -> {
+                    if (localState.value.searchQuery.trim() == trimmed) {
+                        localState.update { it.copy(aniListSuggestions = emptyList(), isLoadingSuggestions = false) }
+                    }
+                }
+            }
+        }
+    }
+
+    fun runSearch(overrideQuery: String? = null) {
+        val query = (overrideQuery ?: localState.value.searchQuery).trim()
+        if (query.isEmpty()) return
+        quickSearchJob?.cancel()
+        searchJob?.cancel()
+        localState.update {
+            it.copy(
+                quickSuggestions = emptyList(),
+                aniListSuggestions = emptyList(),
+                isLoadingSuggestions = false
+            )
+        }
+
+        val sources = uiState.value.animeSources
+        if (sources.isEmpty()) {
+            localState.update {
+                it.copy(
+                    searchQuery = query,
+                    searchAttempted = true,
+                    searchError = "No anime source is loaded. Download and approve an extension in Extensions."
+                )
+            }
+            return
+        }
+
+        libraryStore.addSearchQuery(query)
+
+        // Always perform concurrent multi-source search across all loaded CloudStream providers.
+        runMultiSourceSearch(query, sources)
+    }
+
+    private fun runMultiSourceSearch(query: String, sources: List<SourceDescriptor>) {
+        val initialGroups = sources.map { ProviderSearchGroup(source = it, isLoading = true) }
+        localState.update {
+            it.copy(
+                searchQuery = query,
+                isSearching = false,
+                isMultiSearching = true,
+                searchError = null,
+                searchAttempted = true,
+                multiSourceResults = initialGroups
+            )
+        }
+        val semaphore = Semaphore(MULTI_SEARCH_CONCURRENCY)
+        searchJob = viewModelScope.launch {
+            try {
+                coroutineScope {
+                    sources.map { source ->
+                        async {
+                            semaphore.withPermit {
+                                val res = router.searchAnime(source.id, query, page = 1)
+                                val updatedGroup = when (res) {
+                                    is SourceResult.Success -> {
+                                        if (res.data.items.isNotEmpty()) {
+                                            cloudStreamManager.markSourceFunctional(source.id)
+                                        }
+                                        ProviderSearchGroup(
+                                            source = source,
+                                            items = res.data.items.distinctBy { it.id },
+                                            hasNextPage = res.data.hasNextPage,
+                                            isLoading = false,
+                                            error = null
+                                        )
+                                    }
+                                    is SourceResult.Failure -> {
+                                        ProviderSearchGroup(
+                                            source = source,
+                                            items = emptyList(),
+                                            hasNextPage = false,
+                                            isLoading = false,
+                                            error = res.error.message
+                                        )
+                                    }
+                                }
+                                localState.update { state ->
+                                    state.copy(
+                                        multiSourceResults = state.multiSourceResults.map { g ->
+                                            if (g.source.id == source.id) updatedGroup else g
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } finally {
+                localState.update { it.copy(isMultiSearching = false) }
+            }
+        }
+    }
+
+    fun openBrowseForProvider(group: ProviderSearchGroup) {
+        val query = localState.value.searchQuery.trim()
+        browseJob?.cancel()
+        localState.update {
+            it.copy(
+                browseSource = group.source,
+                browseQuery = query,
+                browseResults = group.items.distinctBy { item -> item.id },
+                browsePage = 1,
+                browseHasNextPage = group.hasNextPage,
+                isLoadingBrowse = false,
+                isLoadingMoreBrowse = false,
+                browseError = group.error,
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.BrowseResultsRoute } + OtakuOverlay.BrowseResultsRoute
+            )
+        }
+    }
+
+    fun loadMoreBrowse() {
+        val state = localState.value
+        val source = state.browseSource ?: return
+        if (state.isLoadingBrowse || state.isLoadingMoreBrowse || !state.browseHasNextPage) return
+        val nextPage = state.browsePage + 1
+        val query = state.browseQuery.trim()
+        if (query.isEmpty()) return
+
+        browseJob = viewModelScope.launch {
+            localState.update { it.copy(isLoadingMoreBrowse = true, browseError = null) }
+            when (val res = router.searchAnime(source.id, query, page = nextPage)) {
+                is SourceResult.Success -> {
+                    localState.update {
+                        it.copy(
+                            isLoadingMoreBrowse = false,
+                            browseResults = (it.browseResults + res.data.items).distinctBy { item -> item.id },
+                            browsePage = nextPage,
+                            browseHasNextPage = res.data.hasNextPage
+                        )
+                    }
+                }
+                is SourceResult.Failure -> {
+                    localState.update {
+                        it.copy(
+                            isLoadingMoreBrowse = false,
+                            browseError = res.error.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun removeSearchHistoryItem(query: String) {
+        libraryStore.removeSearchQuery(query)
+    }
+
+    fun loadMoreSearch() {
+        val state = uiState.value
+        val source = state.selectedSource ?: return
+        if (state.isSearching || state.isLoadingMoreSearch || !state.hasNextSearchPage) return
+        val nextPage = state.searchPage + 1
+        val query = state.searchQuery.trim()
+        if (query.isEmpty()) return
+
+        viewModelScope.launch {
+            localState.update { it.copy(isLoadingMoreSearch = true, searchError = null) }
+            when (val res = router.searchAnime(source.id, query, page = nextPage)) {
+                is SourceResult.Success -> {
+                    localState.update {
+                        it.copy(
+                            isLoadingMoreSearch = false,
+                            searchResults = (it.searchResults + res.data.items).distinctBy { item -> item.id },
+                            searchPage = nextPage,
+                            hasNextSearchPage = res.data.hasNextPage
+                        )
+                    }
+                }
+                is SourceResult.Failure -> {
+                    localState.update {
+                        it.copy(
+                            isLoadingMoreSearch = false,
+                            searchError = res.error.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun clearSearchHistory() {
+        libraryStore.clearSearchHistory()
+    }
+
+    // Anime Details & Episodes
+
+    fun openAniListAnime(media: AniListMedia) {
+        val existingLink = libraryStore.getProviderSourceLink(media.id)
+        if (existingLink != null) {
+            val isLoaded = uiState.value.animeSources.any { it.id == existingLink.sourceId }
+            if (isLoaded) {
+                openAnime(existingLink.toAnimeSummary(), sourceNameHint = existingLink.sourceName, knownLink = existingLink)
+                return
+            }
+        }
+        enrichJob?.cancel()
+        autoMatchJob?.cancel()
+        val summary = AnimeSummary(
+            id = "anilist:${media.id}",
+            url = "https://anilist.co/anime/${media.id}",
+            title = media.displayTitle,
+            thumbnailUrl = media.coverImageUrl,
+            sourceId = "anilist",
+            mediaType = media.format,
+            score = media.scoreOutOfTen
+        )
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.AnimeDetailsRoute } + OtakuOverlay.AnimeDetailsRoute,
+                currentAnime = summary,
+                currentSourceName = if (existingLink != null) "${existingLink.sourceName} (unavailable)" else "AniList Catalog",
+                currentAniListMedia = media,
+                currentSourceLink = existingLink,
+                isLinkedSourceUnavailable = existingLink != null,
+                animeDetails = media.toAnimeDetails(summary),
+                episodes = emptyList(),
+                isLoadingDetails = false,
+                isLoadingEpisodes = false,
+                isEnrichingDetails = true,
+                isAutoMatchingSource = false,
+                detailsError = null,
+                episodesError = null,
+                streamResolutionError = null,
+                showStreamPicker = false,
+                resolvedStreams = emptyList(),
+                resolvingEpisode = null
+            )
+        }
+        enrichJob = viewModelScope.launch {
+            val resolvedMedia = when (val res = aniListClient.fetchMediaDetails(media.id)) {
+                is AniListResult.Success -> {
+                    if (localState.value.currentAnime?.id == summary.id) {
+                        localState.update {
+                            it.copy(
+                                currentAniListMedia = res.data,
+                                animeDetails = res.data.toAnimeDetails(summary),
+                                isEnrichingDetails = false
+                            )
+                        }
+                    }
+                    res.data
+                }
+                is AniListResult.Failure -> {
+                    if (localState.value.currentAnime?.id == summary.id) {
+                        localState.update { it.copy(isEnrichingDetails = false) }
+                    }
+                    media
+                }
+            }
+            if (existingLink == null && localState.value.currentAnime?.id == summary.id) {
+                tryAutoMatchForAniList(resolvedMedia)
+            }
+        }
+    }
+
+    private fun tryAutoMatchForAniList(media: AniListMedia) {
+        val sources = uiState.value.animeSources
+        if (sources.isEmpty()) return
+        val negChecked = autoMatchNegativeCache[media.id]
+        if (negChecked != null && (System.currentTimeMillis() - negChecked) < AUTO_MATCH_NEGATIVE_TTL_MS) {
+            return
+        }
+        autoMatchJob?.cancel()
+        autoMatchJob = viewModelScope.launch {
+            localState.update { it.copy(isAutoMatchingSource = true) }
+            val variants = SourceMatcher.buildSearchVariants(media)
+            val semaphore = Semaphore(MULTI_SEARCH_CONCURRENCY)
+            val allCandidates = mutableListOf<Pair<AnimeSummary, String>>()
+            val groups = mutableListOf<ProviderSearchGroup>()
+            try {
+                for (variant in variants) {
+                    val stepGroups = coroutineScope {
+                        sources.map { source ->
+                            async {
+                                semaphore.withPermit {
+                                    when (val res = router.searchAnime(source.id, variant, page = 1)) {
+                                        is SourceResult.Success -> ProviderSearchGroup(
+                                            source = source,
+                                            items = res.data.items.distinctBy { it.id },
+                                            hasNextPage = res.data.hasNextPage
+                                        )
+                                        is SourceResult.Failure -> ProviderSearchGroup(
+                                            source = source,
+                                            error = res.error.message
+                                        )
+                                    }
+                                }
+                            }
+                        }.awaitAll()
+                    }
+                    stepGroups.forEach { g ->
+                        g.items.forEach { allCandidates += it to g.source.name }
+                    }
+                    if (groups.isEmpty()) {
+                        groups += stepGroups
+                    }
+                    val eval = SourceMatcher.evaluate(media, allCandidates)
+                    if (eval is AutoMatchOutcome.Matched) {
+                        val best = eval.best
+                        val link = ProviderSourceLink(
+                            anilistId = media.id,
+                            sourceId = best.anime.sourceId,
+                            sourceName = best.sourceName,
+                            providerAnimeId = best.anime.id,
+                            providerUrl = best.anime.url,
+                            displayTitle = best.anime.title,
+                            thumbnailUrl = best.anime.thumbnailUrl,
+                            mediaType = best.anime.mediaType,
+                            matchMethod = MatchMethod.AUTO,
+                            confidence = best.score,
+                            verifiedAtMs = System.currentTimeMillis()
+                        )
+                        libraryStore.saveAniListProviderLink(link)
+                        if (localState.value.currentAniListMedia?.id == media.id) {
+                            localState.update { it.copy(isAutoMatchingSource = false, currentSourceLink = link) }
+                            openAnime(best.anime, sourceNameHint = best.sourceName, knownLink = link)
+                        }
+                        return@launch
+                    }
+                }
+                autoMatchNegativeCache[media.id] = System.currentTimeMillis()
+                if (localState.value.currentAniListMedia?.id == media.id) {
+                    localState.update {
+                        it.copy(
+                            isAutoMatchingSource = false,
+                            findSourceGroups = groups
+                        )
+                    }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (_: Throwable) {
+                if (localState.value.currentAniListMedia?.id == media.id) {
+                    localState.update { it.copy(isAutoMatchingSource = false) }
+                }
+            }
+        }
+    }
+
+    fun openAnime(
+        anime: AnimeSummary,
+        sourceNameHint: String? = null,
+        knownLink: ProviderSourceLink? = null
+    ) {
+        if (anime.sourceId == "anilist") {
+            val id = anime.id.removePrefix("anilist:").toIntOrNull()
+            if (id != null) {
+                openAniListAnime(
+                    AniListMedia(
+                        id = id,
+                        titleRomaji = anime.title,
+                        coverImageUrl = anime.thumbnailUrl,
+                        format = anime.mediaType
+                    )
+                )
+            }
+            return
+        }
+        val resolvedSourceName = sourceNameHint
+            ?: uiState.value.animeSources.firstOrNull { it.id == anime.sourceId }?.name
+            ?: anime.sourceId.substringAfterLast(':')
+
+        enrichJob?.cancel()
+        autoMatchJob?.cancel()
+        val cachedAniListId = knownLink?.anilistId ?: libraryStore.getCachedAniListId(anime.id)
+        val resolvedLink = knownLink ?: cachedAniListId?.let { libraryStore.getProviderSourceLink(it) }
+        val preservedAniList = localState.value.currentAniListMedia?.takeIf { it.id == cachedAniListId }
+        // Seed details with already-loaded AniList metadata immediately so Relations/Recommendations/Cast never vanish
+        val seededDetails = preservedAniList?.toAnimeDetails(anime)?.copy(isAniListOnly = false)
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.AnimeDetailsRoute } + OtakuOverlay.AnimeDetailsRoute,
+                currentAnime = anime,
+                currentSourceName = resolvedSourceName,
+                currentAniListMedia = preservedAniList,
+                currentSourceLink = resolvedLink,
+                isLinkedSourceUnavailable = false,
+                isAutoMatchingSource = false,
+                animeDetails = seededDetails,
+                episodes = emptyList(),
+                isLoadingDetails = true,
+                isLoadingEpisodes = true,
+                isEnrichingDetails = false,
+                detailsError = null,
+                detailsErrorInfo = null,
+                episodesError = null,
+                episodesErrorInfo = null,
+                streamResolutionError = null,
+                showStreamPicker = false,
+                resolvedStreams = emptyList(),
+                resolvingEpisode = null
+            )
+        }
+
+        viewModelScope.launch {
+            // Safe automatic recovery if an installed, previously approved extension isn't registered yet.
+            val restored = cloudStreamManager.tryRestoreProviderForSource(anime.sourceId, allowUnapproved = false)
+            if (restored) {
+                val refreshedName = uiState.value.animeSources.firstOrNull { it.id == anime.sourceId }?.name
+                if (!refreshedName.isNullOrBlank()) {
+                    localState.update { it.copy(currentSourceName = refreshedName, isLinkedSourceUnavailable = false) }
+                }
+            }
+
+            var loadedDetails: AnimeDetails? = null
+            when (val detailsRes = router.getAnimeDetails(anime.sourceId, anime)) {
+                is SourceResult.Success -> {
+                    cloudStreamManager.markSourceFunctional(anime.sourceId)
+                    loadedDetails = detailsRes.data
+                    localState.update { state ->
+                        val activeAl = state.currentAniListMedia
+                        val merged = if (activeAl != null && activeAl.id == cachedAniListId) {
+                            detailsRes.data.mergeWithAniList(activeAl)
+                        } else {
+                            detailsRes.data
+                        }
+                        state.copy(
+                            isLoadingDetails = false,
+                            animeDetails = merged,
+                            detailsError = null,
+                            detailsErrorInfo = null
+                        )
+                    }
+                }
+                is SourceResult.Failure -> {
+                    localState.update {
+                        it.copy(
+                            isLoadingDetails = false,
+                            isLinkedSourceUnavailable = detailsRes.error.category == SourceErrorCategory.NOT_FOUND,
+                            detailsError = detailsRes.error.message,
+                            detailsErrorInfo = detailsRes.error
+                        )
+                    }
+                }
+            }
+
+            // Reuses the adapter's 60s in-memory load() cache when details succeeded.
+            when (val epRes = router.getEpisodes(anime.sourceId, anime)) {
+                is SourceResult.Success -> {
+                    if (epRes.data.isNotEmpty()) {
+                        cloudStreamManager.markSourceFunctional(anime.sourceId)
+                    }
+                    localState.update {
+                        it.copy(
+                            isLoadingEpisodes = false,
+                            episodes = epRes.data,
+                            episodesError = null,
+                            episodesErrorInfo = null
+                        )
+                    }
+                }
+                is SourceResult.Failure -> {
+                    localState.update {
+                        it.copy(
+                            isLoadingEpisodes = false,
+                            isLinkedSourceUnavailable = epRes.error.category == SourceErrorCategory.NOT_FOUND,
+                            episodesError = epRes.error.message,
+                            episodesErrorInfo = epRes.error
+                        )
+                    }
+                }
+            }
+
+            // Enrich non-blocking with AniList metadata (never overwrites CloudStream URLs or episodes).
+            enrichCurrentAnimeWithAniList(anime, loadedDetails)
+        }
+    }
+
+    private fun enrichCurrentAnimeWithAniList(anime: AnimeSummary, details: AnimeDetails?) {
+        enrichJob?.cancel()
+        enrichJob = viewModelScope.launch {
+            localState.update { it.copy(isEnrichingDetails = true) }
+            val cachedId = libraryStore.getCachedAniListId(anime.id)
+            val result = if (cachedId != null) {
+                aniListClient.fetchMediaDetails(cachedId)
+            } else {
+                aniListClient.findConservativeMatch(
+                    title = details?.title ?: anime.title,
+                    altTitles = details?.alternativeTitles.orEmpty(),
+                    year = details?.year,
+                    mediaType = details?.mediaType ?: anime.mediaType
+                )
+            }
+            val matched = when (result) {
+                is AniListResult.Success -> result.data as? AniListMedia
+                is AniListResult.Failure -> null
+            }
+            if (matched != null && localState.value.currentAnime?.id == anime.id) {
+                libraryStore.saveAniListMapping(anime.id, matched.id)
+                localState.update { state ->
+                    state.copy(
+                        currentAniListMedia = matched,
+                        animeDetails = state.animeDetails?.mergeWithAniList(matched)
+                            ?: matched.toAnimeDetails(anime).copy(isAniListOnly = false),
+                        isEnrichingDetails = false
+                    )
+                }
+            } else if (localState.value.currentAnime?.id == anime.id) {
+                localState.update { it.copy(isEnrichingDetails = false) }
+            }
+        }
+    }
+
+    fun openCorrectMatchSheet() {
+        val seed = localState.value.animeDetails?.title ?: localState.value.currentAnime?.title.orEmpty()
+        localState.update {
+            it.copy(
+                showCorrectMatchSheet = true,
+                correctMatchQuery = seed,
+                correctMatchResults = emptyList()
+            )
+        }
+        if (seed.isNotBlank()) searchAniListMatches(seed)
+    }
+
+    fun dismissCorrectMatchSheet() {
+        correctMatchJob?.cancel()
+        localState.update { it.copy(showCorrectMatchSheet = false, isSearchingCorrectMatch = false) }
+    }
+
+    fun searchAniListMatches(query: String) {
+        localState.update { it.copy(correctMatchQuery = query) }
+        correctMatchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            localState.update { it.copy(correctMatchResults = emptyList(), isSearchingCorrectMatch = false) }
+            return
+        }
+        correctMatchJob = viewModelScope.launch {
+            localState.update { it.copy(isSearchingCorrectMatch = true) }
+            when (val res = aniListClient.searchSuggestions(trimmed, page = 1, perPage = 10)) {
+                is AniListResult.Success -> localState.update {
+                    it.copy(correctMatchResults = res.data.items, isSearchingCorrectMatch = false)
+                }
+                is AniListResult.Failure -> localState.update {
+                    it.copy(correctMatchResults = emptyList(), isSearchingCorrectMatch = false)
+                }
+            }
+        }
+    }
+
+    fun applyAniListMatch(media: AniListMedia) {
+        val anime = localState.value.currentAnime ?: return
+        dismissCorrectMatchSheet()
+        libraryStore.saveAniListMapping(anime.id, media.id)
+        localState.update { it.copy(isEnrichingDetails = true, currentAniListMedia = media) }
+        viewModelScope.launch {
+            val full = when (val res = aniListClient.fetchMediaDetails(media.id)) {
+                is AniListResult.Success -> res.data
+                is AniListResult.Failure -> media
+            }
+            if (localState.value.currentAnime?.id == anime.id) {
+                localState.update { state ->
+                    state.copy(
+                        currentAniListMedia = full,
+                        animeDetails = if (state.animeDetails?.isAniListOnly == true) {
+                            full.toAnimeDetails(anime)
+                        } else {
+                            state.animeDetails?.mergeWithAniList(full) ?: full.toAnimeDetails(anime).copy(isAniListOnly = false)
+                        },
+                        isEnrichingDetails = false
+                    )
+                }
+            }
+        }
+    }
+
+    fun openFindSources(overrideQuery: String? = null) {
+        val sources = uiState.value.animeSources
+        val query = (overrideQuery
+            ?: localState.value.currentAniListMedia?.displayTitle
+            ?: localState.value.animeDetails?.title
+            ?: localState.value.currentAnime?.title
+            ?: "").trim()
+        if (query.isEmpty()) return
+        findSourcesJob?.cancel()
+        val initial = sources.map { ProviderSearchGroup(source = it, isLoading = true) }
+        localState.update {
+            it.copy(
+                showFindSourcesSheet = true,
+                findSourceQuery = query,
+                findSourceGroups = initial,
+                isFindingSources = sources.isNotEmpty()
+            )
+        }
+        if (sources.isEmpty()) return
+        val semaphore = Semaphore(MULTI_SEARCH_CONCURRENCY)
+        findSourcesJob = viewModelScope.launch {
+            try {
+                coroutineScope {
+                    sources.map { source ->
+                        async {
+                            semaphore.withPermit {
+                                val res = router.searchAnime(source.id, query, page = 1)
+                                val updated = when (res) {
+                                    is SourceResult.Success -> {
+                                        if (res.data.items.isNotEmpty()) cloudStreamManager.markSourceFunctional(source.id)
+                                        ProviderSearchGroup(
+                                            source = source,
+                                            items = res.data.items.distinctBy { it.id },
+                                            hasNextPage = res.data.hasNextPage,
+                                            isLoading = false
+                                        )
+                                    }
+                                    is SourceResult.Failure -> ProviderSearchGroup(
+                                        source = source,
+                                        isLoading = false,
+                                        error = res.error.message
+                                    )
+                                }
+                                localState.update { st ->
+                                    st.copy(
+                                        findSourceGroups = st.findSourceGroups.map { g ->
+                                            if (g.source.id == source.id) updated else g
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } finally {
+                localState.update { it.copy(isFindingSources = false) }
+            }
+        }
+    }
+
+    fun updateFindSourceQuery(query: String) {
+        localState.update { it.copy(findSourceQuery = query) }
+        findSourcesDebounceJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) return
+        findSourcesDebounceJob = viewModelScope.launch {
+            delay(400L)
+            if (localState.value.showFindSourcesSheet && localState.value.findSourceQuery.trim() == trimmed) {
+                executeFindSourcesSearch(trimmed)
+            }
+        }
+    }
+
+    private fun executeFindSourcesSearch(query: String) {
+        val sources = uiState.value.animeSources
+        if (sources.isEmpty() || query.isBlank()) return
+        findSourcesJob?.cancel()
+        val existingById = localState.value.findSourceGroups.associateBy { it.source.id }
+        localState.update {
+            it.copy(
+                findSourceGroups = sources.map { s ->
+                    existingById[s.id]?.copy(isLoading = true, error = null)
+                        ?: ProviderSearchGroup(source = s, isLoading = true)
+                },
+                isFindingSources = true
+            )
+        }
+        val semaphore = Semaphore(MULTI_SEARCH_CONCURRENCY)
+        findSourcesJob = viewModelScope.launch {
+            try {
+                coroutineScope {
+                    sources.map { source ->
+                        async {
+                            semaphore.withPermit {
+                                val res = router.searchAnime(source.id, query, page = 1)
+                                val updated = when (res) {
+                                    is SourceResult.Success -> {
+                                        if (res.data.items.isNotEmpty()) cloudStreamManager.markSourceFunctional(source.id)
+                                        ProviderSearchGroup(
+                                            source = source,
+                                            items = res.data.items.distinctBy { it.id },
+                                            hasNextPage = res.data.hasNextPage,
+                                            isLoading = false
+                                        )
+                                    }
+                                    is SourceResult.Failure -> ProviderSearchGroup(
+                                        source = source,
+                                        isLoading = false,
+                                        error = res.error.message
+                                    )
+                                }
+                                localState.update { st ->
+                                    st.copy(
+                                        findSourceGroups = st.findSourceGroups.map { g ->
+                                            if (g.source.id == source.id) updated else g
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }.awaitAll()
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } finally {
+                localState.update { it.copy(isFindingSources = false) }
+            }
+        }
+    }
+
+    fun clearSourceAndRetryAutoMatch() {
+        val media = localState.value.currentAniListMedia ?: return
+        autoMatchNegativeCache.remove(media.id)
+        libraryStore.clearAniListProviderLink(media.id)
+        dismissFindSourcesSheet()
+        openAniListAnime(media)
+    }
+
+    fun dismissFindSourcesSheet() {
+        findSourcesDebounceJob?.cancel()
+        findSourcesJob?.cancel()
+        localState.update { it.copy(showFindSourcesSheet = false, isFindingSources = false) }
+    }
+
+    fun selectFoundProviderSource(match: AnimeSummary, sourceName: String) {
+        val anilistId = localState.value.currentAniListMedia?.id
+            ?: localState.value.animeDetails?.anilistId
+        dismissFindSourcesSheet()
+        val link = anilistId?.let {
+            ProviderSourceLink(
+                anilistId = it,
+                sourceId = match.sourceId,
+                sourceName = sourceName,
+                providerAnimeId = match.id,
+                providerUrl = match.url,
+                displayTitle = match.title,
+                thumbnailUrl = match.thumbnailUrl,
+                mediaType = match.mediaType,
+                matchMethod = MatchMethod.MANUAL,
+                confidence = 100,
+                verifiedAtMs = System.currentTimeMillis()
+            ).also(libraryStore::saveAniListProviderLink)
+        }
+        openAnime(match, sourceNameHint = sourceName, knownLink = link)
+    }
+
+    private fun AniListMedia.toAnimeDetails(summary: AnimeSummary): AnimeDetails = AnimeDetails(
+        id = summary.id,
+        url = summary.url,
+        title = displayTitle,
+        description = cleanDescription,
+        genres = genres,
+        status = status?.replace('_', ' ')?.lowercase()?.replaceFirstChar { it.uppercase() },
+        thumbnailUrl = coverImageUrl ?: summary.thumbnailUrl,
+        backgroundPosterUrl = bannerImageUrl,
+        alternativeTitles = allTitles.filterNot { it.equals(displayTitle, ignoreCase = true) },
+        year = seasonYear,
+        score = scoreOutOfTen,
+        durationMinutes = durationMinutes,
+        actors = characters,
+        recommendations = (
+            relations.map { rel ->
+                AnimeSummary(
+                    id = "anilist:${rel.id}",
+                    url = "https://anilist.co/anime/${rel.id}",
+                    title = rel.displayTitle,
+                    thumbnailUrl = rel.coverImageUrl,
+                    sourceId = "anilist",
+                    mediaType = rel.format,
+                    relationType = rel.relationType,
+                    score = rel.scoreOutOfTen
+                )
+            } + recommendations.map { rec ->
+                AnimeSummary(
+                    id = "anilist:${rec.id}",
+                    url = "https://anilist.co/anime/${rec.id}",
+                    title = rec.displayTitle,
+                    thumbnailUrl = rec.coverImageUrl,
+                    sourceId = "anilist",
+                    mediaType = rec.format,
+                    relationType = null,
+                    score = rec.scoreOutOfTen
+                )
+            }
+        ).distinctBy { it.id },
+        nextAiring = nextAiring,
+        anilistId = id,
+        studios = studios,
+        seasonLabel = seasonLabel,
+        isAniListOnly = true,
+        sourceId = summary.sourceId,
+        mediaType = format ?: summary.mediaType
+    )
+
+    private fun AnimeDetails.mergeWithAniList(media: AniListMedia): AnimeDetails {
+        val aniListRelations = media.relations.map { rel ->
+            AnimeSummary(
+                id = "anilist:${rel.id}",
+                url = "https://anilist.co/anime/${rel.id}",
+                title = rel.displayTitle,
+                thumbnailUrl = rel.coverImageUrl,
+                sourceId = "anilist",
+                mediaType = rel.format,
+                relationType = rel.relationType,
+                score = rel.scoreOutOfTen
+            )
+        }
+        val aniListRecs = media.recommendations.map { rec ->
+            AnimeSummary(
+                id = "anilist:${rec.id}",
+                url = "https://anilist.co/anime/${rec.id}",
+                title = rec.displayTitle,
+                thumbnailUrl = rec.coverImageUrl,
+                sourceId = "anilist",
+                mediaType = rec.format,
+                relationType = null,
+                score = rec.scoreOutOfTen
+            )
+        }
+        val mergedRelatedAndRecs = (aniListRelations + aniListRecs + recommendations)
+            .distinctBy { it.id }
+
+        return copy(
+            description = if (description.isNullOrBlank()) media.cleanDescription else description,
+            genres = if (genres.isEmpty()) media.genres else genres,
+            status = status ?: media.status?.replace('_', ' ')?.lowercase()?.replaceFirstChar { it.uppercase() },
+            thumbnailUrl = thumbnailUrl ?: media.coverImageUrl,
+            backgroundPosterUrl = backgroundPosterUrl ?: media.bannerImageUrl,
+            alternativeTitles = (alternativeTitles + media.allTitles)
+                .filter { it.isNotBlank() && !it.equals(title, ignoreCase = true) }
+                .distinct(),
+            year = year ?: media.seasonYear,
+            score = score ?: media.scoreOutOfTen,
+            durationMinutes = durationMinutes ?: media.durationMinutes,
+            actors = if (actors.isEmpty()) media.characters else actors,
+            recommendations = mergedRelatedAndRecs,
+            nextAiring = nextAiring ?: media.nextAiring,
+            anilistId = media.id,
+            studios = if (studios.isEmpty()) media.studios else studios,
+            seasonLabel = seasonLabel ?: media.seasonLabel
+        )
+    }
+
+    fun retryLoadEpisodes() {
+        val anime = localState.value.currentAnime ?: return
+        viewModelScope.launch {
+            localState.update { it.copy(isLoadingEpisodes = true, episodesError = null, episodesErrorInfo = null) }
+            val restored = cloudStreamManager.tryRestoreProviderForSource(anime.sourceId, allowUnapproved = false)
+            if (restored) {
+                localState.update { it.copy(isLinkedSourceUnavailable = false) }
+            }
+            when (val epRes = router.getEpisodes(anime.sourceId, anime)) {
+                is SourceResult.Success -> localState.update {
+                    it.copy(
+                        isLoadingEpisodes = false,
+                        isLinkedSourceUnavailable = false,
+                        episodes = epRes.data,
+                        episodesError = null,
+                        episodesErrorInfo = null
+                    )
+                }
+                is SourceResult.Failure -> localState.update {
+                    it.copy(
+                        isLoadingEpisodes = false,
+                        isLinkedSourceUnavailable = epRes.error.category == SourceErrorCategory.NOT_FOUND,
+                        episodesError = epRes.error.message,
+                        episodesErrorInfo = epRes.error
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Explicit user tap on "Load Extension" from the friendly source recovery card.
+     * Attempts to load the installed matching plugin; if unavailable, navigates to Extensions
+     * without losing saved library/history data.
+     */
+    fun loadExtensionForCurrentAnime() {
+        val anime = localState.value.currentAnime ?: return
+        viewModelScope.launch {
+            localState.update { it.copy(isLoadingEpisodes = true, episodesError = null, episodesErrorInfo = null) }
+            val restored = cloudStreamManager.tryRestoreProviderForSource(anime.sourceId, allowUnapproved = true)
+            if (restored) {
+                localState.update { it.copy(isLinkedSourceUnavailable = false) }
+                retryLoadEpisodes()
+            } else {
+                localState.update {
+                    it.copy(
+                        isLoadingEpisodes = false,
+                        overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.ExtensionsRoute } + OtakuOverlay.ExtensionsRoute
+                    )
+                }
+            }
+        }
+    }
+
+    fun openExtensionsFromDetails() {
+        openExtensions()
+    }
+
+    fun openExtensions() {
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.ExtensionsRoute } + OtakuOverlay.ExtensionsRoute
+            )
+        }
+    }
+
+    fun openSettings() {
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.SettingsRoute } + OtakuOverlay.SettingsRoute
+            )
+        }
+    }
+
+    fun openSubtitleSettings() {
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.SubtitleSettingsRoute } + OtakuOverlay.SubtitleSettingsRoute
+            )
+        }
+    }
+
+    fun openAbout() {
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.AboutRoute } + OtakuOverlay.AboutRoute
+            )
+        }
+    }
+
+    fun openHelp(topic: com.jeiziproductions.yipyip.otaku.ui.screens.HelpTopic) {
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o is OtakuOverlay.HelpRoute } + OtakuOverlay.HelpRoute(topic)
+            )
+        }
+    }
+
+    fun setDeveloperModeEnabled(enabled: Boolean) {
+        val current = libraryStore.playerPrefs.value
+        if (current.developerModeEnabled == enabled) return
+        libraryStore.updatePlayerPrefs(current.copy(developerModeEnabled = enabled))
+    }
+
+    fun clearMetadataCache() {
+        aniListClient.clearCache()
+    }
+
+    /**
+     * Safely restores installed, compatible, previously approved extensions whose providers
+     * are not yet registered. Never downloads or executes unapproved plugins.
+     */
+    fun restoreActiveExtensions() {
+        viewModelScope.launch {
+            val snapshot = cloudStreamManager.plugins.value
+            val registered = uiState.value.animeSources.map { it.extensionPackage }.toSet()
+            snapshot.filter {
+                it.isDownloaded &&
+                    it.userApproved &&
+                    it.compatibility?.isCompatible == true &&
+                    "cloudstream.${it.stableKey}" !in registered
+            }.forEach { plugin ->
+                cloudStreamManager.approveAndLoadPlugin(plugin.stableKey)
+            }
+        }
+    }
+
+    fun toggleSavedCurrentAnime() {
+        val anime = localState.value.currentAnime ?: return
+        val sourceName = localState.value.currentSourceName.ifBlank { anime.sourceId }
+        val details = localState.value.animeDetails
+        val anilistId = details?.anilistId ?: localState.value.currentAniListMedia?.id
+        val merged = if (details != null) {
+            anime.copy(
+                title = details.title.ifBlank { anime.title },
+                thumbnailUrl = details.thumbnailUrl ?: anime.thumbnailUrl,
+                mediaType = details.mediaType ?: anime.mediaType
+            )
+        } else {
+            anime
+        }
+        libraryStore.toggleSaved(merged, sourceName, anilistId = anilistId)
+    }
+
+    fun setLibraryStatusForCurrentAnime(status: LibraryStatus) {
+        val anime = localState.value.currentAnime ?: return
+        val sourceName = localState.value.currentSourceName.ifBlank { anime.sourceId }
+        val details = localState.value.animeDetails
+        val anilistId = details?.anilistId ?: localState.value.currentAniListMedia?.id
+        val merged = if (details != null) {
+            anime.copy(
+                title = details.title.ifBlank { anime.title },
+                thumbnailUrl = details.thumbnailUrl ?: anime.thumbnailUrl,
+                mediaType = details.mediaType ?: anime.mediaType
+            )
+        } else anime
+        libraryStore.setLibraryStatus(merged, sourceName, status, anilistId = anilistId)
+    }
+
+    fun clearLibraryStatusForCurrentAnime() {
+        val anime = localState.value.currentAnime ?: return
+        val anilistId = localState.value.animeDetails?.anilistId ?: localState.value.currentAniListMedia?.id
+        libraryStore.clearLibraryStatus(anime.id, anilistId)
+    }
+
+    fun toggleFavoriteCurrentAnime() {
+        val anime = localState.value.currentAnime ?: return
+        val sourceName = localState.value.currentSourceName.ifBlank { anime.sourceId }
+        val details = localState.value.animeDetails
+        val anilistId = details?.anilistId ?: localState.value.currentAniListMedia?.id
+        val merged = if (details != null) {
+            anime.copy(
+                title = details.title.ifBlank { anime.title },
+                thumbnailUrl = details.thumbnailUrl ?: anime.thumbnailUrl,
+                mediaType = details.mediaType ?: anime.mediaType
+            )
+        } else anime
+        libraryStore.toggleFavorite(merged, sourceName, anilistId = anilistId)
+    }
+
+    fun removeSavedAnime(animeId: String) {
+        libraryStore.removeSaved(animeId)
+    }
+
+    fun removeHistoryEntry(animeId: String) {
+        libraryStore.removeHistory(animeId)
+    }
+
+    fun clearWatchHistory() {
+        libraryStore.clearHistory()
+    }
+
+    // Stream Resolution & Playback
+
+    fun resolveEpisode(
+        episode: AnimeEpisode,
+        animeOverride: AnimeSummary? = null,
+        dubFilter: String? = episode.dubStatus,
+        seasonFilter: Int? = null
+    ) {
+        val anime = animeOverride ?: localState.value.currentAnime ?: return
+        viewModelScope.launch {
+            localState.update {
+                it.copy(
+                    currentAnime = anime,
+                    resolvingEpisode = episode,
+                    activeDubFilter = dubFilter ?: episode.dubStatus,
+                    activeSeasonFilter = seasonFilter,
+                    resolvedStreams = emptyList(),
+                    streamResolutionError = null,
+                    showStreamPicker = true
+                )
+            }
+            when (val res = router.resolveStreams(anime.sourceId, episode)) {
+                is SourceResult.Success -> {
+                    if (res.data.isNotEmpty()) {
+                        cloudStreamManager.markSourceFunctional(anime.sourceId)
+                    }
+                    localState.update {
+                        it.copy(
+                            resolvedStreams = res.data,
+                            streamResolutionError = if (res.data.isEmpty()) "No playable streams were returned for this episode." else null
+                        )
+                    }
+                }
+                is SourceResult.Failure -> {
+                    localState.update {
+                        it.copy(
+                            resolvedStreams = emptyList(),
+                            streamResolutionError = res.error.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun resumeHistoryEntry(entry: WatchHistoryEntry) {
+        val anime = entry.toAnimeSummary()
+        val episode = entry.toAnimeEpisode()
+        localState.update {
+            it.copy(
+                currentAnime = anime,
+                currentSourceName = entry.sourceName
+            )
+        }
+        resolveEpisode(episode, animeOverride = anime)
+    }
+
+    fun dismissStreamPicker() {
+        localState.update {
+            it.copy(
+                showStreamPicker = false,
+                resolvingEpisode = null,
+                streamResolutionError = null
+            )
+        }
+    }
+
+    fun startPlayback(episode: AnimeEpisode, stream: StreamCandidate) {
+        val resumeMs = libraryStore.getResumePositionMs(episode.id)
+        localState.update { state ->
+            state.copy(
+                showStreamPicker = false,
+                activeEpisode = episode,
+                activeStream = stream,
+                activeDubFilter = state.activeDubFilter ?: episode.dubStatus,
+                resumePositionMs = resumeMs,
+                overlayStack = state.overlayStack.filterNot { o -> o == OtakuOverlay.PlayerRoute } + OtakuOverlay.PlayerRoute
+            )
+        }
+    }
+
+    fun saveAnimeQualityPref(stream: StreamCandidate) {
+        val animeId = localState.value.currentAnime?.id ?: return
+        val host = runCatching { java.net.URI(stream.url).host?.lowercase()?.removePrefix("www.") }.getOrNull()
+        libraryStore.updateAnimeQualityPref(
+            animeId = animeId,
+            preferredQuality = stream.quality.takeIf { it.isNotBlank() },
+            preferredFormat = stream.streamType.name,
+            preferredServerHost = host
+        )
+    }
+
+    fun saveAnimeSubtitlePref(language: String?, enabled: Boolean) {
+        val animeId = localState.value.currentAnime?.id ?: return
+        libraryStore.updateAnimeSubtitlePref(
+            animeId = animeId,
+            preferredSubtitleLang = language,
+            subtitlesEnabled = enabled
+        )
+    }
+
+    fun saveSubtitleOffset(episodeId: String, language: String, offsetMs: Long) {
+        libraryStore.setSubtitleOffsetMs(episodeId, language, offsetMs)
+    }
+
+    fun switchActiveStream(stream: StreamCandidate, currentPositionMs: Long) {
+        localState.update {
+            it.copy(
+                activeStream = stream,
+                resumePositionMs = currentPositionMs.coerceAtLeast(0L)
+            )
+        }
+    }
+
+    fun playNextEpisode() {
+        playAdjacentEpisode(offset = 1)
+    }
+
+    fun playPreviousEpisode() {
+        playAdjacentEpisode(offset = -1)
+    }
+
+    fun playEpisodeDirect(target: AnimeEpisode) {
+        val state = localState.value
+        val anime = state.currentAnime ?: return
+        if (target.id == state.activeEpisode?.id) return
+        val animePrefs = libraryStore.getAnimePlaybackPrefs(anime.id)
+        val effectiveQuality = animePrefs.preferredQuality ?: state.playerPrefs.preferredQuality
+        val effectiveServer = animePrefs.preferredServerHost ?: state.playerPrefs.preferredServerHost
+        viewModelScope.launch {
+            when (val res = router.resolveStreams(anime.sourceId, target)) {
+                is SourceResult.Success -> {
+                    val grouped = com.jeiziproductions.yipyip.otaku.ui.stream.StreamGrouping.group(
+                        res.data,
+                        effectiveQuality,
+                        effectiveServer
+                    )
+                    val best = grouped.recommended?.candidate ?: res.data.firstOrNull()
+                    if (best != null) {
+                        localState.update {
+                            it.copy(
+                                activeEpisode = target,
+                                activeDubFilter = it.activeDubFilter ?: target.dubStatus,
+                                resolvedStreams = res.data,
+                                activeStream = best,
+                                resumePositionMs = libraryStore.getResumePositionMs(target.id),
+                                streamResolutionError = null
+                            )
+                        }
+                    } else {
+                        localState.update { it.copy(streamResolutionError = "No streams found for ${target.name}.") }
+                    }
+                }
+                is SourceResult.Failure -> {
+                    localState.update { it.copy(streamResolutionError = res.error.message) }
+                }
+            }
+        }
+    }
+
+    private fun playAdjacentEpisode(offset: Int) {
+        val state = localState.value
+        val active = state.activeEpisode ?: return
+        val list = state.upNextEpisodes
+        val idx = list.indexOfFirst { it.id == active.id }
+        val targetIdx = idx + offset
+        if (idx >= 0 && targetIdx in list.indices) {
+            playEpisodeDirect(list[targetIdx])
+        }
+    }
+
+    fun savePlaybackProgress(positionMs: Long, durationMs: Long) {
+        val state = localState.value
+        val anime = state.currentAnime ?: return
+        val episode = state.activeEpisode ?: return
+        if (positionMs < 0L) return
+        val sourceName = state.currentSourceName.ifBlank {
+            state.animeSources.firstOrNull { it.id == anime.sourceId }?.name ?: anime.sourceId
+        }
+        libraryStore.recordProgress(
+            anime = anime,
+            sourceName = sourceName,
+            episode = episode,
+            positionMs = positionMs,
+            durationMs = durationMs
+        )
+    }
+
+    fun updatePlayerPreferences(prefs: PlayerPreferences) {
+        libraryStore.updatePlayerPrefs(prefs)
+    }
+
+    fun updateSubtitleAppearance(appearance: SubtitleAppearancePrefs) {
+        libraryStore.updateSubtitleAppearance(appearance)
+    }
+
+    fun setPreferredServerHost(host: String?) {
+        val current = libraryStore.playerPrefs.value
+        libraryStore.updatePlayerPrefs(current.copy(preferredServerHost = host))
+    }
+
+    // In-details Source Switcher
+
+    fun openSourceSwitcher() {
+        localState.update {
+            it.copy(
+                showSourceSwitcher = true,
+                switchTargetSource = null,
+                switchSearchResults = emptyList(),
+                isSearchingAlternateSource = false,
+                switchSourceError = null
+            )
+        }
+    }
+
+    fun dismissSourceSwitcher() {
+        localState.update {
+            it.copy(
+                showSourceSwitcher = false,
+                switchTargetSource = null,
+                switchSearchResults = emptyList(),
+                isSearchingAlternateSource = false,
+                switchSourceError = null
+            )
+        }
+    }
+
+    fun searchAlternateSource(targetSource: SourceDescriptor) {
+        val title = localState.value.animeDetails?.title
+            ?: localState.value.currentAnime?.title
+            ?: return
+        viewModelScope.launch {
+            localState.update {
+                it.copy(
+                    switchTargetSource = targetSource,
+                    switchSearchResults = emptyList(),
+                    isSearchingAlternateSource = true,
+                    switchSourceError = null
+                )
+            }
+            when (val res = router.searchAnime(targetSource.id, title, page = 1)) {
+                is SourceResult.Success -> {
+                    if (res.data.items.isNotEmpty()) {
+                        cloudStreamManager.markSourceFunctional(targetSource.id)
+                    }
+                    localState.update {
+                        it.copy(
+                            isSearchingAlternateSource = false,
+                            switchSearchResults = res.data.items.distinctBy { item -> item.id },
+                            switchSourceError = if (res.data.items.isEmpty()) {
+                                "No matches for \"$title\" on ${targetSource.name}."
+                            } else null
+                        )
+                    }
+                }
+                is SourceResult.Failure -> {
+                    localState.update {
+                        it.copy(
+                            isSearchingAlternateSource = false,
+                            switchSourceError = res.error.message
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectAlternateSourceMatch(match: AnimeSummary, sourceName: String) {
+        dismissSourceSwitcher()
+        router.selectSource(match.sourceId)
+        openAnime(match, sourceNameHint = sourceName)
+    }
+
+    companion object {
+        private const val MULTI_SEARCH_CONCURRENCY = 3
+        private const val AUTO_MATCH_NEGATIVE_TTL_MS = 10 * 60_000L
+    }
+
+    class Factory(
+        private val cloudStreamManager: CloudStreamRepositoryManager,
+        private val router: SourceRouter,
+        private val libraryStore: OtakuLibraryStore,
+        private val aniListClient: AniListClient
+    ) : ViewModelProvider.Factory {
+        @Suppress("UNCHECKED_CAST")
+        override fun <T : ViewModel> create(modelClass: Class<T>): T {
+            return OtakuViewModel(cloudStreamManager, router, libraryStore, aniListClient) as T
+        }
+    }
+}

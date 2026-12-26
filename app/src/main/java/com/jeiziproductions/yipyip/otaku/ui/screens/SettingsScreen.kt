@@ -1,0 +1,741 @@
+package com.jeiziproductions.yipyip.otaku.ui.screens
+
+import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.jeiziproductions.yipyip.otaku.BuildConfig
+import com.jeiziproductions.yipyip.otaku.core.library.PlayerPreferences
+import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuAdaptiveModal
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuEmptyState
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuOutlinedButton
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPageHeader
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPrimaryButton
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSearchField
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSelectionRow
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSwitch
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
+
+private enum class DestructiveSettingAction {
+    CLEAR_SEARCH_HISTORY,
+    CLEAR_WATCH_HISTORY,
+    CLEAR_METADATA_CACHE
+}
+
+/**
+ * Subpage Settings screen accessed via Yipyip > App Settings:
+ * 1. Playback
+ * 2. Subtitles
+ * 3. Extensions & Sources
+ * 4. Library & Data (with confirmations for destructive actions)
+ * 5. Help & Guides
+ * 6. About
+ * 7. Developer Options (hidden by default; unlocked via 7 taps on version in About)
+ */
+@Composable
+fun SettingsScreen(
+    state: OtakuAppState,
+    autoCheckUpdates: Boolean = true,
+    hasUpdateAvailable: Boolean = false,
+    onSetAutoCheckUpdates: (Boolean) -> Unit = {},
+    onCheckForUpdates: () -> Unit = {},
+    onBack: () -> Unit,
+    onUpdatePlayerPrefs: (PlayerPreferences) -> Unit,
+    onOpenSubtitleSettings: () -> Unit,
+    onOpenExtensions: () -> Unit,
+    onRestoreActiveExtensions: () -> Unit,
+    onOpenLibrary: () -> Unit,
+    onOpenHelp: (HelpTopic) -> Unit,
+    onOpenAbout: () -> Unit,
+    onOpenDiagnostics: () -> Unit,
+    onDisableDeveloperMode: () -> Unit,
+    onClearSearchHistory: () -> Unit,
+    onClearWatchHistory: () -> Unit,
+    onClearMetadataCache: () -> Unit
+) {
+    val context = LocalContext.current
+    val prefs = state.playerPrefs
+    val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
+    var searchQuery by remember { mutableStateOf("") }
+    var showSpeedPicker by remember { mutableStateOf(false) }
+    var pendingConfirm by remember { mutableStateOf<DestructiveSettingAction?>(null) }
+    val q = searchQuery.trim()
+
+    fun matches(vararg terms: String): Boolean =
+        q.isEmpty() || terms.any { it.contains(q, ignoreCase = true) }
+
+    val showSpeed = matches("playback", "speed", "default speed", "player")
+    val showAutoplay = matches("playback", "autoplay", "auto-play", "next episode", "player")
+    val showSubtitles = matches("subtitle", "subtitles", "captions", "appearance", "position", "font", "color", "style")
+    val showManageExt = matches("extensions", "sources", "plugins", "repositories", "manage")
+    val showRestoreExt = matches("extensions", "sources", "restore", "active", "reload")
+    val showSourceHelp = matches("extensions", "sources", "troubleshooting", "error", "help")
+    val showLibrary = matches("library", "data", "manage library", "saved", "favorites")
+    val showSearchHist = matches("library", "data", "history", "clear search", "search history")
+    val showWatchHist = matches("library", "data", "history", "clear watch", "watch history")
+    val showMetaCache = matches("library", "data", "cache", "metadata", "anilist", "clear cache")
+    val showGettingStarted = matches("help", "guides", "getting started", "start", "tutorial")
+    val showGestures = matches("help", "guides", "player gestures", "gestures", "controls", "seek")
+    val showExtGuide = matches("help", "guides", "extension setup", "install", "approve", "load")
+    val showTrouble = matches("help", "guides", "troubleshooting", "fix", "issues")
+    val showAbout = matches("about", "version", "yipyip", "licenses", "github", "jeizi")
+    val showUpdates = matches("update", "updates", "release", "releases", "version", "automatic", "github", "check")
+    val showDevSection = prefs.developerModeEnabled &&
+        matches("developer", "diagnostics", "logs", "testing", "backend", "engine", "disable")
+
+    val hasAnyMatch = showSpeed || showAutoplay || showSubtitles ||
+        showManageExt || showRestoreExt || showSourceHelp ||
+        showLibrary || showSearchHist || showWatchHist || showMetaCache ||
+        showUpdates || showGettingStarted || showGestures || showExtGuide || showTrouble ||
+        showAbout || showDevSection
+
+    LazyColumn(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(OtakuColors.Background),
+        contentPadding = PaddingValues(bottom = OtakuMetrics.Space32),
+        verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space20)
+    ) {
+        item(key = "settings_header") {
+            Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)) {
+                OtakuPageHeader(title = "Settings", onBack = onBack)
+                OtakuSearchField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = "Search settings...",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                )
+            }
+        }
+
+        if (!hasAnyMatch) {
+            item(key = "settings_empty") {
+                OtakuEmptyState(
+                    title = "No matching settings",
+                    description = "Try searching for playback, subtitles, extensions, library, or help.",
+                    icon = OtakuIcons.Search,
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                )
+            }
+        }
+
+        // 1. PLAYBACK
+        if (showSpeed || showAutoplay) {
+            item(key = "sec_playback") {
+                SettingsGroup(
+                    title = "PLAYBACK",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    if (showSpeed) {
+                        SettingsRow(
+                            icon = OtakuIcons.Play,
+                            title = "Default Playback Speed",
+                            trailingValue = "${prefs.defaultSpeed}x",
+                            onClick = { showSpeedPicker = true }
+                        )
+                    }
+                    if (showSpeed && showAutoplay) {
+                        SettingsInsetDivider()
+                    }
+                    if (showAutoplay) {
+                        SettingsSwitchRow(
+                            icon = OtakuIcons.SkipNext,
+                            title = "Autoplay Next Episode",
+                            subtitle = "Continue after an episode ends",
+                            checked = prefs.autoPlayNext,
+                            onCheckedChange = { checked ->
+                                onUpdatePlayerPrefs(prefs.copy(autoPlayNext = checked))
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 3. SUBTITLES
+        if (showSubtitles) {
+            item(key = "sec_subtitles") {
+                SettingsGroup(
+                    title = "SUBTITLES",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    SettingsRow(
+                        icon = OtakuIcons.Subtitles,
+                        title = "Subtitle Appearance",
+                        subtitle = "Position, size, font, colors & styling",
+                        onClick = onOpenSubtitleSettings
+                    )
+                }
+            }
+        }
+
+        // 4. EXTENSIONS & SOURCES
+        if (showManageExt || showRestoreExt || showSourceHelp) {
+            item(key = "sec_extensions") {
+                SettingsGroup(
+                    title = "EXTENSIONS & SOURCES",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    var rendered = false
+                    if (showManageExt) {
+                        SettingsRow(
+                            icon = OtakuIcons.Extensions,
+                            title = "Manage Extensions",
+                            subtitle = "${state.repositories.size} repo(s) · ${state.animeSources.size} active",
+                            onClick = onOpenExtensions
+                        )
+                        rendered = true
+                    }
+                    if (showRestoreExt) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Refresh,
+                            title = "Restore Active Extensions",
+                            subtitle = "Reload previously approved installed plugins",
+                            onClick = {
+                                onRestoreActiveExtensions()
+                                Toast.makeText(
+                                    context,
+                                    "Restoring approved extensions...",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                        )
+                        rendered = true
+                    }
+                    if (showSourceHelp) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Info,
+                            title = "Source Troubleshooting",
+                            subtitle = "Fix unloaded or incompatible sources",
+                            onClick = { onOpenHelp(HelpTopic.TROUBLESHOOTING) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. LIBRARY & DATA
+        if (showLibrary || showSearchHist || showWatchHist || showMetaCache) {
+            item(key = "sec_library") {
+                SettingsGroup(
+                    title = "LIBRARY & DATA",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    var rendered = false
+                    if (showLibrary) {
+                        SettingsRow(
+                            icon = OtakuIcons.Library,
+                            title = "Manage Library",
+                            subtitle = "${state.savedAnime.size} saved title(s)",
+                            onClick = onOpenLibrary
+                        )
+                        rendered = true
+                    }
+                    if (showSearchHist) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Search,
+                            title = "Clear Search History",
+                            subtitle = "${state.searchHistory.size} saved quer${if (state.searchHistory.size == 1) "y" else "ies"}",
+                            onClick = { pendingConfirm = DestructiveSettingAction.CLEAR_SEARCH_HISTORY }
+                        )
+                        rendered = true
+                    }
+                    if (showWatchHist) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Trash,
+                            title = "Clear Watch History",
+                            subtitle = "${state.watchHistory.size} watched item(s)",
+                            onClick = { pendingConfirm = DestructiveSettingAction.CLEAR_WATCH_HISTORY }
+                        )
+                        rendered = true
+                    }
+                    if (showMetaCache) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Refresh,
+                            title = "Clear Metadata Cache",
+                            subtitle = "Refreshes AniList cache; keeps library safe",
+                            onClick = { pendingConfirm = DestructiveSettingAction.CLEAR_METADATA_CACHE }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5b. UPDATE
+        if (showUpdates) {
+            item(key = "sec_update") {
+                SettingsGroup(
+                    title = "UPDATE",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    SettingsSwitchRow(
+                        icon = OtakuIcons.Refresh,
+                        title = "Automatic Update Checks",
+                        subtitle = "Check for new releases daily",
+                        checked = autoCheckUpdates,
+                        onCheckedChange = onSetAutoCheckUpdates
+                    )
+                    SettingsInsetDivider()
+                    SettingsRow(
+                        icon = OtakuIcons.Download,
+                        title = "Check for Updates",
+                        subtitle = if (hasUpdateAvailable) "A newer stable release is available" else "Check official GitHub Releases",
+                        trailingValue = if (hasUpdateAvailable) "New" else null,
+                        onClick = onCheckForUpdates
+                    )
+                    SettingsInsetDivider()
+                    SettingsRow(
+                        icon = OtakuIcons.Info,
+                        title = "Installed Version",
+                        trailingValue = "v${BuildConfig.VERSION_NAME}",
+                        onClick = null
+                    )
+                }
+            }
+        }
+
+        // 6. HELP & GUIDES
+        if (showGettingStarted || showGestures || showExtGuide || showTrouble) {
+            item(key = "sec_help") {
+                SettingsGroup(
+                    title = "HELP & GUIDES",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    var rendered = false
+                    if (showGettingStarted) {
+                        SettingsRow(
+                            title = "Getting Started",
+                            subtitle = "How Yipyip Otaku works",
+                            onClick = { onOpenHelp(HelpTopic.GETTING_STARTED) }
+                        )
+                        rendered = true
+                    }
+                    if (showGestures) {
+                        if (rendered) SettingsSimpleDivider()
+                        SettingsRow(
+                            title = "Player Gestures",
+                            subtitle = "Touch controls and shortcuts",
+                            onClick = { onOpenHelp(HelpTopic.PLAYER_GESTURES) }
+                        )
+                        rendered = true
+                    }
+                    if (showExtGuide) {
+                        if (rendered) SettingsSimpleDivider()
+                        SettingsRow(
+                            title = "Extension Setup Guide",
+                            subtitle = "Install, approve, and load sources",
+                            onClick = { onOpenHelp(HelpTopic.EXTENSION_SETUP) }
+                        )
+                        rendered = true
+                    }
+                    if (showTrouble) {
+                        if (rendered) SettingsSimpleDivider()
+                        SettingsRow(
+                            title = "Troubleshooting",
+                            subtitle = "Common issues and recovery",
+                            onClick = { onOpenHelp(HelpTopic.TROUBLESHOOTING) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 7. ABOUT
+        if (showAbout) {
+            item(key = "sec_about") {
+                SettingsGroup(
+                    title = "ABOUT",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    SettingsRow(
+                        icon = OtakuIcons.Info,
+                        title = "About Yipyip Otaku",
+                        subtitle = "v${BuildConfig.VERSION_NAME} · Jeizi Productions",
+                        onClick = onOpenAbout
+                    )
+                }
+            }
+        }
+
+        // 8. DEVELOPER OPTIONS (hidden by default; unlocked via 7 taps on version in About)
+        if (showDevSection) {
+            item(key = "sec_developer") {
+                SettingsGroup(
+                    title = "DEVELOPER OPTIONS",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    SettingsRow(
+                        icon = OtakuIcons.Server,
+                        title = "Developer Diagnostics",
+                        subtitle = "Runtime status, compatibility checks",
+                        onClick = onOpenDiagnostics
+                    )
+                    SettingsInsetDivider()
+                    SettingsRow(
+                        title = "Extension Logs",
+                        subtitle = "Open diagnostic logs tab",
+                        onClick = onOpenDiagnostics
+                    )
+                    SettingsSimpleDivider()
+                    SettingsRow(
+                        title = "Backend Testing",
+                        subtitle = "Test providers and streams",
+                        onClick = onOpenDiagnostics
+                    )
+                    SettingsSimpleDivider()
+                    SettingsRow(
+                        title = "Disable Developer Mode",
+                        subtitle = "Hide developer options from Settings",
+                        onClick = {
+                            onDisableDeveloperMode()
+                            Toast.makeText(
+                                context,
+                                "Developer mode disabled",
+                                Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    )
+                }
+            }
+        }
+
+        item { Spacer(Modifier.height(OtakuMetrics.Space12)) }
+    }
+
+    // Playback Speed Selector Modal
+    if (showSpeedPicker) {
+        OtakuAdaptiveModal(
+            title = "Default Playback Speed",
+            subtitle = "Applied when starting a new episode",
+            onDismiss = { showSpeedPicker = false },
+            footer = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OtakuOutlinedButton(onClick = { showSpeedPicker = false }, compact = true) {
+                        Text("Close", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                speeds.forEach { speed ->
+                    OtakuSelectionRow(
+                        title = if (speed == 1.0f) "1.0x (Normal)" else "${speed}x",
+                        selected = prefs.defaultSpeed == speed,
+                        onClick = {
+                            onUpdatePlayerPrefs(prefs.copy(defaultSpeed = speed))
+                            showSpeedPicker = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // Destructive Action Confirmations
+    pendingConfirm?.let { action ->
+        val (title, subtitle, body, confirmLabel) = when (action) {
+            DestructiveSettingAction.CLEAR_SEARCH_HISTORY -> Quad(
+                "Clear Search History?",
+                "Removes recent search queries",
+                "Your saved anime, watch history, and extension settings will not be affected.",
+                "Clear"
+            )
+            DestructiveSettingAction.CLEAR_WATCH_HISTORY -> Quad(
+                "Clear Watch History?",
+                "Removes local watched episode records",
+                "Your saved anime entries, library statuses, favorites, and AniList mappings will be preserved.",
+                "Clear History"
+            )
+            DestructiveSettingAction.CLEAR_METADATA_CACHE -> Quad(
+                "Clear Metadata Cache?",
+                "Removes cached AniList responses",
+                "Fresh metadata will be fetched when needed. Your library, watch history, and manually confirmed mappings will stay safe.",
+                "Clear Cache"
+            )
+        }
+        OtakuAdaptiveModal(
+            title = title,
+            subtitle = subtitle,
+            onDismiss = { pendingConfirm = null },
+            footer = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
+                    horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OtakuOutlinedButton(onClick = { pendingConfirm = null }, compact = true) {
+                        Text("Cancel", maxLines = 1, softWrap = false)
+                    }
+                    OtakuPrimaryButton(
+                        onClick = {
+                            when (action) {
+                                DestructiveSettingAction.CLEAR_SEARCH_HISTORY -> onClearSearchHistory()
+                                DestructiveSettingAction.CLEAR_WATCH_HISTORY -> onClearWatchHistory()
+                                DestructiveSettingAction.CLEAR_METADATA_CACHE -> {
+                                    onClearMetadataCache()
+                                    Toast.makeText(context, "Metadata cache cleared", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            pendingConfirm = null
+                        },
+                        compact = true,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(confirmLabel, maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        ) {
+            Text(
+                text = body,
+                style = MaterialTheme.typography.bodySmall,
+                color = OtakuColors.TextSecondary,
+                modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space8)
+            )
+        }
+    }
+}
+
+private data class Quad(val a: String, val b: String, val c: String, val d: String)
+
+@Composable
+private fun SettingsGroup(
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            color = OtakuColors.TextMuted,
+            modifier = Modifier.padding(horizontal = OtakuMetrics.Space4)
+        )
+        Surface(
+            color = OtakuColors.Surface,
+            shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+            border = BorderStroke(0.7.dp, OtakuColors.Border),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column { content() }
+        }
+    }
+}
+
+@Composable
+private fun SettingsIconBadge(icon: ImageVector) {
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(OtakuColors.SurfaceElevated),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = OtakuColors.TextSecondary,
+            modifier = Modifier.size(OtakuMetrics.IconInline)
+        )
+    }
+}
+
+@Composable
+private fun SettingsInsetDivider() {
+    HorizontalDivider(
+        color = OtakuColors.Border.copy(alpha = 0.7f),
+        thickness = 0.6.dp,
+        modifier = Modifier.padding(start = 60.dp, end = OtakuMetrics.CardPadding)
+    )
+}
+
+@Composable
+private fun SettingsSimpleDivider() {
+    HorizontalDivider(
+        color = OtakuColors.Border.copy(alpha = 0.7f),
+        thickness = 0.6.dp,
+        modifier = Modifier.padding(horizontal = OtakuMetrics.CardPadding)
+    )
+}
+
+@Composable
+private fun SettingsRow(
+    title: String,
+    subtitle: String? = null,
+    trailingValue: String? = null,
+    icon: ImageVector? = null,
+    onClick: (() -> Unit)?
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+            .padding(horizontal = OtakuMetrics.CardPadding, vertical = 10.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = OtakuMetrics.Space8),
+            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (icon != null) {
+                SettingsIconBadge(icon = icon)
+            }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = OtakuColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OtakuColors.TextMuted,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            if (!trailingValue.isNullOrBlank()) {
+                Text(
+                    text = trailingValue,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = OtakuColors.TextSecondary,
+                    maxLines = 1
+                )
+            }
+            if (onClick != null) {
+                Icon(
+                    imageVector = OtakuIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = OtakuColors.TextMuted,
+                    modifier = Modifier.size(OtakuMetrics.IconInline)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSwitchRow(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .clickable { onCheckedChange(!checked) }
+            .padding(start = OtakuMetrics.CardPadding, end = OtakuMetrics.Space8, top = 6.dp, bottom = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = OtakuMetrics.Space8),
+            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            SettingsIconBadge(icon = icon)
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = OtakuColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OtakuColors.TextMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        OtakuSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            contentDescription = title
+        )
+    }
+}

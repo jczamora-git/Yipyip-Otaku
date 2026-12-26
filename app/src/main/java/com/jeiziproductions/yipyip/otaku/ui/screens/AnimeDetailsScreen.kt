@@ -1,0 +1,1541 @@
+package com.jeiziproductions.yipyip.otaku.ui.screens
+
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import coil3.network.NetworkHeaders
+import coil3.network.httpHeaders
+import coil3.request.ImageRequest
+import com.jeiziproductions.yipyip.otaku.core.anilist.AniListMedia
+import com.jeiziproductions.yipyip.otaku.core.error.SourceError
+import com.jeiziproductions.yipyip.otaku.core.error.SourceErrorCategory
+import com.jeiziproductions.yipyip.otaku.core.library.LibraryStatus
+import com.jeiziproductions.yipyip.otaku.core.library.MatchMethod
+import com.jeiziproductions.yipyip.otaku.core.matching.MatchConfidence
+import com.jeiziproductions.yipyip.otaku.core.matching.ScoredSourceCandidate
+import com.jeiziproductions.yipyip.otaku.core.matching.SourceMatcher
+import com.jeiziproductions.yipyip.otaku.core.model.AnimeActor
+import com.jeiziproductions.yipyip.otaku.core.model.AnimeEpisode
+import com.jeiziproductions.yipyip.otaku.core.model.AnimeSummary
+import com.jeiziproductions.yipyip.otaku.core.model.SourceDescriptor
+import com.jeiziproductions.yipyip.otaku.core.model.StreamCandidate
+import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuAdaptiveModal
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuBadge
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuCompactButton
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuEmptyState
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuErrorBanner
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuFilterPill
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuIconButton
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuOutlinedButton
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPosterCard
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPosterVariant
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPrimaryButton
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSearchField
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSegmentedControl
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSelectionRow
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSourceErrorCard
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuTextButton
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuTroubleshootingSheet
+import com.jeiziproductions.yipyip.otaku.ui.stream.SourceSwitcherSheet
+import com.jeiziproductions.yipyip.otaku.ui.stream.StreamSelectorSheet
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+private val DetailsCarouselPosterWidth = 118.dp
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun AnimeDetailsScreen(
+    state: OtakuAppState,
+    onBack: () -> Unit,
+    onSetLibraryStatus: (LibraryStatus) -> Unit,
+    onClearLibraryStatus: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onOpenCorrectMatch: () -> Unit,
+    onDismissCorrectMatch: () -> Unit,
+    onSearchCorrectMatch: (String) -> Unit,
+    onSelectCorrectMatch: (AniListMedia) -> Unit,
+    onOpenFindSources: (String?) -> Unit,
+    onUpdateFindSourceQuery: (String) -> Unit,
+    onClearSourceAndRetryAutoMatch: () -> Unit,
+    onDismissFindSources: () -> Unit,
+    onSelectFoundSource: (AnimeSummary, String) -> Unit,
+    onOpenSourceSwitcher: () -> Unit,
+    onDismissSourceSwitcher: () -> Unit,
+    onSearchAlternateSource: (SourceDescriptor) -> Unit,
+    onSelectAlternateSourceMatch: (AnimeSummary, String) -> Unit,
+    onOpenRecommendation: (AnimeSummary, String) -> Unit,
+    onSelectEpisode: (AnimeEpisode, dubFilter: String?, seasonFilter: Int?) -> Unit,
+    onRetryEpisodes: () -> Unit,
+    onLoadExtension: () -> Unit = {},
+    onOpenExtensions: () -> Unit = {},
+    onSelectStream: (AnimeEpisode, StreamCandidate) -> Unit,
+    onSetDefaultServer: (String?) -> Unit,
+    onDismissStreamPicker: () -> Unit
+) {
+    val context = LocalContext.current
+    val anime = state.currentAnime ?: return
+    val details = state.animeDetails
+    val title = details?.title ?: anime.title
+    val posterUrl = details?.thumbnailUrl ?: anime.thumbnailUrl
+    val backdropUrl = details?.backgroundPosterUrl?.takeIf { it.isNotBlank() }
+    val posterHeaders = details?.posterHeaders?.takeIf { it.isNotEmpty() } ?: anime.posterHeaders
+    val mediaType = details?.mediaType ?: anime.mediaType
+    val status = details?.status
+    val description = details?.description
+    val genres = details?.genres.orEmpty()
+    val actors = details?.actors.orEmpty()
+    val relations = details?.recommendations.orEmpty().filter { !it.relationType.isNullOrBlank() }
+    val recommendations = details?.recommendations.orEmpty().filter { it.relationType.isNullOrBlank() }
+    val altTitles = details?.alternativeTitles.orEmpty()
+    val studios = details?.studios.orEmpty()
+    val isAniListOnly = details?.isAniListOnly == true || anime.sourceId == "anilist"
+    val sourceLabel = state.currentSourceName.ifBlank { anime.sourceId.substringAfterLast(':') }
+    val history = state.watchHistory.firstOrNull { it.animeId == anime.id }
+    val currentStatus = state.currentSavedEntry?.status
+
+    fun buildImageModel(url: String?): Any? {
+        if (url.isNullOrBlank()) return null
+        if (posterHeaders.isEmpty()) return url
+        val headerBuilder = NetworkHeaders.Builder()
+        posterHeaders.forEach { (k, v) -> headerBuilder.set(k, v) }
+        return ImageRequest.Builder(context)
+            .data(url)
+            .httpHeaders(headerBuilder.build())
+            .build()
+    }
+
+    var expandSynopsis by remember(anime.id) { mutableStateOf(false) }
+    var showStatusSheet by remember { mutableStateOf(false) }
+    var showTroubleshootingSheet by remember { mutableStateOf(false) }
+    // 0 = Info, 1 = Watch (defaults to Watch when a playable CloudStream source is loaded)
+    val defaultTab = if (isAniListOnly) 0 else 1
+    var selectedTab by remember(anime.id) { mutableIntStateOf(defaultTab) }
+
+    val dubOptions = remember(state.episodes) {
+        state.episodes.mapNotNull { it.dubStatus }.distinct()
+    }
+    var selectedDub by remember(anime.id, dubOptions) {
+        mutableStateOf(dubOptions.firstOrNull())
+    }
+    val dubFiltered = remember(state.episodes, selectedDub) {
+        if (selectedDub == null) state.episodes else state.episodes.filter { it.dubStatus == selectedDub }
+    }
+    val seasonOptions = remember(dubFiltered) {
+        dubFiltered.mapNotNull { it.season }.filter { it > 0 }.distinct().sorted()
+    }
+    var selectedSeason by remember(anime.id, selectedDub, seasonOptions) {
+        mutableStateOf<Int?>(null)
+    }
+    val visibleEpisodes = remember(dubFiltered, selectedSeason) {
+        if (selectedSeason == null) dubFiltered else dubFiltered.filter { it.season == selectedSeason }
+    }
+
+    val nextUnwatchedAfterHistory = remember(visibleEpisodes, history, state.episodeProgress) {
+        if (history == null) {
+            visibleEpisodes.firstOrNull()
+        } else if (!history.isCompleted) {
+            state.episodes.firstOrNull { it.id == history.episodeId } ?: history.toAnimeEpisode()
+        } else {
+            val idx = visibleEpisodes.indexOfFirst { it.id == history.episodeId }
+            val after = if (idx >= 0) visibleEpisodes.drop(idx + 1) else visibleEpisodes
+            after.firstOrNull { state.episodeProgress[it.id]?.isCompleted != true }
+                ?: visibleEpisodes.firstOrNull { state.episodeProgress[it.id]?.isCompleted != true }
+                ?: state.episodes.firstOrNull { it.id == history.episodeId }
+                ?: history.toAnimeEpisode()
+        }
+    }
+
+    val ctaLabel = when {
+        isAniListOnly -> if (state.isAutoMatchingSource) "Matching..." else "Find Sources"
+        history != null && !history.isCompleted -> "Continue"
+        history != null && history.isCompleted && nextUnwatchedAfterHistory != null && nextUnwatchedAfterHistory.id != history.episodeId ->
+            "Watch Next"
+        else -> "Watch Now"
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(OtakuColors.Background)
+    ) {
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = OtakuMetrics.Space32)
+        ) {
+            // Artwork-first Hero Header
+            item(key = "hero") {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(292.dp)
+                ) {
+                    if (backdropUrl != null) {
+                        AsyncImage(
+                            model = buildImageModel(backdropUrl),
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    } else if (!posterUrl.isNullOrBlank()) {
+                        AsyncImage(
+                            model = buildImageModel(posterUrl),
+                            contentDescription = title,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .blur(18.dp)
+                        )
+                    } else {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(
+                                    Brush.verticalGradient(
+                                        listOf(OtakuColors.SurfaceHighlight, OtakuColors.Background)
+                                    )
+                                )
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        Color.Black.copy(alpha = 0.55f),
+                                        Color.Black.copy(alpha = 0.25f),
+                                        OtakuColors.Background
+                                    )
+                                )
+                            )
+                    )
+
+                    OtakuIconButton(
+                        onClick = onBack,
+                        icon = OtakuIcons.Back,
+                        contentDescription = "Back",
+                        containerColor = Color.Black.copy(alpha = 0.56f),
+                        borderColor = Color.White.copy(alpha = 0.14f),
+                        visualSize = 38.dp,
+                        iconSize = OtakuMetrics.IconMedium,
+                        modifier = Modifier
+                            .statusBarsPadding()
+                            .padding(OtakuMetrics.Space8)
+                            .align(Alignment.TopStart)
+                    )
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = OtakuMetrics.ScreenHorizontal,
+                                vertical = OtakuMetrics.Space12
+                            ),
+                        verticalAlignment = Alignment.Bottom,
+                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space16)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(0.8.dp, OtakuColors.BorderStrong),
+                            color = OtakuColors.SurfaceElevated,
+                            modifier = Modifier
+                                .width(104.dp)
+                                .aspectRatio(2f / 3f)
+                        ) {
+                            if (!posterUrl.isNullOrBlank()) {
+                                AsyncImage(
+                                    model = buildImageModel(posterUrl),
+                                    contentDescription = title,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = OtakuColors.TextPrimary,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (altTitles.isNotEmpty()) {
+                                Text(
+                                    text = altTitles.take(1).joinToString(),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                details?.year?.let { OtakuBadge(label = it.toString()) }
+                                details?.score?.let {
+                                    OtakuBadge(
+                                        label = "★ ${"%.1f".format(it)}",
+                                        color = OtakuColors.TextPrimary
+                                    )
+                                }
+                                mediaType?.let { OtakuBadge(label = it) }
+                                status?.let { OtakuBadge(label = it, color = OtakuColors.StatusSuccess) }
+                                details?.contentRating?.let { OtakuBadge(label = it) }
+                                if (details?.comingSoon == true) {
+                                    OtakuBadge(label = "Coming Soon", color = OtakuColors.StatusWarning)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Primary Action + Add to List + Bookmark Control
+            item(key = "actions") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            horizontal = OtakuMetrics.ScreenHorizontal,
+                            vertical = OtakuMetrics.Space12
+                        ),
+                    horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OtakuPrimaryButton(
+                        onClick = {
+                            if (isAniListOnly) {
+                                onOpenFindSources(null)
+                            } else {
+                                selectedTab = 1
+                                nextUnwatchedAfterHistory?.let { onSelectEpisode(it, selectedDub, selectedSeason) }
+                            }
+                        },
+                        enabled = (isAniListOnly && !state.isAutoMatchingSource) || nextUnwatchedAfterHistory != null,
+                        loading = isAniListOnly && state.isAutoMatchingSource,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(
+                            imageVector = if (isAniListOnly) OtakuIcons.Search else OtakuIcons.Play,
+                            contentDescription = null,
+                            modifier = Modifier.size(OtakuMetrics.IconInline)
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = ctaLabel,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    OtakuOutlinedButton(
+                        onClick = { showStatusSheet = true },
+                        borderColor = if (currentStatus != null) OtakuColors.SelectedControl else OtakuColors.BorderStrong,
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+                        modifier = Modifier.height(OtakuMetrics.PrimaryButtonHeight)
+                    ) {
+                        Text(
+                            text = currentStatus?.label ?: "Add to List",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = OtakuColors.TextPrimary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Icon(
+                            imageVector = OtakuIcons.ChevronDown,
+                            contentDescription = "Choose list status",
+                            tint = if (currentStatus != null) OtakuColors.TextPrimary else OtakuColors.TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+
+                    OtakuIconButton(
+                        onClick = onToggleFavorite,
+                        icon = if (state.isCurrentAnimeFavorite) OtakuIcons.BookmarkFilled else OtakuIcons.Bookmark,
+                        contentDescription = if (state.isCurrentAnimeFavorite) "Remove bookmark" else "Bookmark anime",
+                        tint = OtakuColors.TextPrimary,
+                        containerColor = if (state.isCurrentAnimeFavorite) OtakuColors.SurfaceHighlight else OtakuColors.Surface,
+                        borderColor = if (state.isCurrentAnimeFavorite) OtakuColors.SelectedControl else OtakuColors.BorderStrong,
+                        visualSize = OtakuMetrics.PrimaryButtonHeight,
+                        touchTargetSize = OtakuMetrics.MinTouchTarget,
+                        iconSize = OtakuMetrics.IconAction
+                    )
+                }
+            }
+
+            if (state.isLoadingDetails || state.isEnrichingDetails || state.isAutoMatchingSource) {
+                item(key = "loading_bar") {
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = OtakuMetrics.ScreenHorizontal),
+                        color = OtakuColors.Accent,
+                        trackColor = OtakuColors.Border
+                    )
+                }
+            }
+
+            state.detailsErrorInfo?.let { errInfo ->
+                // Suppress duplicate raw card on details if the exact same source failure shows in Watch tab
+                if (selectedTab == 0) {
+                    item(key = "details_error") {
+                        OtakuSourceErrorCard(
+                            error = errInfo,
+                            extensionName = sourceLabel,
+                            onRetry = onRetryEpisodes,
+                            onLoadExtension = onLoadExtension,
+                            onChangeSource = {
+                                if (isAniListOnly || state.isLinkedSourceUnavailable || details?.anilistId != null) {
+                                    onOpenFindSources(null)
+                                } else {
+                                    onOpenSourceSwitcher()
+                                }
+                            },
+                            onHowToFix = { showTroubleshootingSheet = true },
+                            modifier = Modifier.padding(
+                                horizontal = OtakuMetrics.ScreenHorizontal,
+                                vertical = OtakuMetrics.Space8
+                            )
+                        )
+                    }
+                }
+            } ?: state.detailsError?.let { err ->
+                if (selectedTab == 0) {
+                    item(key = "details_error_legacy") {
+                        OtakuSourceErrorCard(
+                            error = SourceError(SourceErrorCategory.UNKNOWN, err),
+                            extensionName = sourceLabel,
+                            onRetry = onRetryEpisodes,
+                            onChangeSource = { onOpenFindSources(null) },
+                            modifier = Modifier.padding(
+                                horizontal = OtakuMetrics.ScreenHorizontal,
+                                vertical = OtakuMetrics.Space8
+                            )
+                        )
+                    }
+                }
+            }
+
+            // Segmented INFO | WATCH control
+            item(key = "tabs") {
+                OtakuSegmentedControl(
+                    options = listOf("Info", "Watch"),
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it },
+                    modifier = Modifier.padding(
+                        horizontal = OtakuMetrics.ScreenHorizontal,
+                        vertical = OtakuMetrics.Space12
+                    )
+                )
+            }
+
+            if (selectedTab == 0) {
+                // ===== INFO TAB =====
+                if (!description.isNullOrBlank()) {
+                    item(key = "synopsis") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { expandSynopsis = !expandSynopsis }
+                                .padding(
+                                    horizontal = OtakuMetrics.ScreenHorizontal,
+                                    vertical = OtakuMetrics.Space8
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space4)
+                        ) {
+                            Text(
+                                text = description.trim(),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = OtakuColors.TextSecondary,
+                                maxLines = if (expandSynopsis) Int.MAX_VALUE else 4,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = if (expandSynopsis) "Show less" else "Show more",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = OtakuColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+
+                // Next airing notice
+                details?.nextAiring?.let { na ->
+                    item(key = "next_airing") {
+                        val dateText = formatEpochSeconds(na.unixTimeSeconds)
+                        val epLabel = buildString {
+                            na.season?.takeIf { it > 0 }?.let { append("S$it ") }
+                            append("Ep ${na.episode}")
+                        }
+                        Surface(
+                            color = OtakuColors.Surface,
+                            shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                            border = BorderStroke(0.7.dp, OtakuColors.BorderStrong),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = OtakuMetrics.ScreenHorizontal,
+                                    vertical = OtakuMetrics.Space8
+                                )
+                        ) {
+                            Text(
+                                text = "Next Airing: $epLabel • $dateText",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = OtakuColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = OtakuMetrics.Space16, vertical = 12.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Genres
+                if (genres.isNotEmpty()) {
+                    item(key = "genres") {
+                        FlowRow(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = OtakuMetrics.ScreenHorizontal,
+                                    vertical = OtakuMetrics.Space8
+                                ),
+                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8),
+                            verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)
+                        ) {
+                            genres.forEach { genre ->
+                                OtakuBadge(label = genre, color = OtakuColors.TextSecondary)
+                            }
+                        }
+                    }
+                }
+
+                // Studios + AniList Correct Match
+                if (studios.isNotEmpty() || details?.anilistId != null) {
+                    item(key = "meta_footer") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = OtakuMetrics.ScreenHorizontal,
+                                    vertical = OtakuMetrics.Space4
+                                ),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (studios.isNotEmpty()) {
+                                Text(
+                                    text = "Studios: ${studios.joinToString(", ")}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextSecondary,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
+                            if (details?.anilistId != null) {
+                                OtakuTextButton(
+                                    onClick = onOpenCorrectMatch,
+                                    label = "Correct Match",
+                                    color = OtakuColors.TextMuted
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Characters & Voice Actors
+                if (actors.isNotEmpty()) {
+                    item(key = "cast") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = OtakuMetrics.Space20),
+                            verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)
+                        ) {
+                            Text(
+                                text = "Characters & Cast",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = OtakuColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                                horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                            ) {
+                                items(
+                                    actors,
+                                    key = { "${it.name}:${it.roleString ?: it.role ?: ""}:${it.voiceActorName ?: ""}" }
+                                ) { actor ->
+                                    CastMemberCard(
+                                        actor = actor,
+                                        imageModel = buildImageModel(actor.imageUrl),
+                                        vaImageModel = buildImageModel(actor.voiceActorImageUrl)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Relations
+                if (relations.isNotEmpty()) {
+                    item(key = "relations") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = OtakuMetrics.SectionSpacing),
+                            verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)
+                        ) {
+                            Text(
+                                text = "Relations",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = OtakuColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                                horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                            ) {
+                                items(relations, key = { "rel:${it.id}" }) { rel ->
+                                    OtakuPosterCard(
+                                        title = rel.title,
+                                        posterUrl = rel.thumbnailUrl,
+                                        subtitle = rel.relationType ?: rel.mediaType,
+                                        badge = rel.relationType,
+                                        variant = OtakuPosterVariant.STANDARD,
+                                        onClick = { onOpenRecommendation(rel, "AniList Catalog") },
+                                        modifier = Modifier.width(DetailsCarouselPosterWidth)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Recommendations
+                if (recommendations.isNotEmpty()) {
+                    item(key = "recommendations") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = OtakuMetrics.SectionSpacing),
+                            verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)
+                        ) {
+                            Text(
+                                text = "Recommendations",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = OtakuColors.TextPrimary,
+                                modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                            )
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                                horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                            ) {
+                                items(recommendations, key = { "rec:${it.id}" }) { rec ->
+                                    OtakuPosterCard(
+                                        title = rec.title,
+                                        posterUrl = rec.thumbnailUrl,
+                                        subtitle = rec.mediaType ?: rec.score?.let { "★ ${"%.1f".format(it)}" },
+                                        variant = OtakuPosterVariant.STANDARD,
+                                        onClick = { onOpenRecommendation(rec, sourceLabel) },
+                                        modifier = Modifier.width(DetailsCarouselPosterWidth)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            } else {
+                // ===== WATCH TAB =====
+                item(key = "watch_source_card") {
+                    Surface(
+                        color = OtakuColors.Surface,
+                        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                        border = BorderStroke(0.7.dp, OtakuColors.Border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = OtakuMetrics.ScreenHorizontal,
+                                vertical = OtakuMetrics.Space4
+                            )
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(
+                                horizontal = OtakuMetrics.CardPadding,
+                                vertical = OtakuMetrics.CardPaddingCompact
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = when {
+                                        state.isLinkedSourceUnavailable -> "${state.currentSourceLink?.sourceName ?: "Source"} (unloaded)"
+                                        isAniListOnly -> "No streaming source selected"
+                                        else -> sourceLabel
+                                    },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = OtakuColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                val subtitle = when {
+                                    state.isAutoMatchingSource -> "Searching loaded providers..."
+                                    state.isLinkedSourceUnavailable -> "Saved extension is currently unloaded."
+                                    isAniListOnly -> "Tap Find Sources to pick a match."
+                                    state.currentSourceLink?.matchMethod == MatchMethod.AUTO -> "Auto-matched"
+                                    state.currentSourceLink?.matchMethod == MatchMethod.MANUAL -> "Manually linked"
+                                    else -> "CloudStream source"
+                                }
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isAniListOnly || state.isLinkedSourceUnavailable) OtakuColors.TextMuted else OtakuColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OtakuCompactButton(
+                                label = if (isAniListOnly) "Find Sources" else "Change",
+                                onClick = {
+                                    if (isAniListOnly || state.isLinkedSourceUnavailable || details?.anilistId != null) {
+                                        onOpenFindSources(null)
+                                    } else {
+                                        onOpenSourceSwitcher()
+                                    }
+                                }
+                            )
+                        }
+                    }
+                }
+
+                if (!isAniListOnly) {
+                    item(key = "episodes_header") {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = OtakuMetrics.ScreenHorizontal,
+                                    vertical = OtakuMetrics.Space12
+                                ),
+                            verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (state.episodesError != null || state.episodesErrorInfo != null) {
+                                        "Episodes"
+                                    } else {
+                                        "Episodes (${visibleEpisodes.size})"
+                                    },
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = OtakuColors.TextPrimary
+                                )
+                                if (state.isLoadingEpisodes) {
+                                    CircularProgressIndicator(
+                                        color = OtakuColors.Accent,
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                }
+                            }
+
+                            if (dubOptions.size > 1) {
+                                val selectedIdx = dubOptions.indexOf(selectedDub).coerceAtLeast(0)
+                                OtakuSegmentedControl(
+                                    options = dubOptions,
+                                    selectedIndex = selectedIdx,
+                                    onSelect = { idx -> selectedDub = dubOptions[idx] }
+                                )
+                            }
+
+                            if (seasonOptions.size > 1) {
+                                LazyRow(horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)) {
+                                    item {
+                                        OtakuFilterPill(
+                                            label = "All Seasons",
+                                            selected = selectedSeason == null,
+                                            onClick = { selectedSeason = null }
+                                        )
+                                    }
+                                    items(seasonOptions) { season ->
+                                        OtakuFilterPill(
+                                            label = "Season $season",
+                                            selected = selectedSeason == season,
+                                            onClick = { selectedSeason = season }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val epErrInfo = state.episodesErrorInfo ?: state.episodesError?.let {
+                        SourceError(
+                            category = if (it.contains("No registered provider", ignoreCase = true)) {
+                                SourceErrorCategory.NOT_FOUND
+                            } else if (it.contains("NoClassDefFoundError", ignoreCase = true) ||
+                                it.contains("ClassNotFoundException", ignoreCase = true)
+                            ) {
+                                SourceErrorCategory.RUNTIME_LINKAGE
+                            } else {
+                                SourceErrorCategory.UNKNOWN
+                            },
+                            message = it
+                        )
+                    }
+                    epErrInfo?.let { errInfo ->
+                        item(key = "episodes_error") {
+                            OtakuSourceErrorCard(
+                                error = errInfo,
+                                extensionName = sourceLabel,
+                                onRetry = onRetryEpisodes,
+                                onLoadExtension = onLoadExtension,
+                                onChangeSource = {
+                                    if (isAniListOnly || state.isLinkedSourceUnavailable || details?.anilistId != null) {
+                                        onOpenFindSources(null)
+                                    } else {
+                                        onOpenSourceSwitcher()
+                                    }
+                                },
+                                onHowToFix = { showTroubleshootingSheet = true },
+                                modifier = Modifier.padding(
+                                    horizontal = OtakuMetrics.ScreenHorizontal,
+                                    vertical = OtakuMetrics.Space8
+                                )
+                            )
+                        }
+                    }
+
+                    if (!state.isLoadingEpisodes && visibleEpisodes.isEmpty() && state.episodesError == null) {
+                        item(key = "episodes_empty") {
+                            OtakuEmptyState(
+                                title = "No episodes available",
+                                description = "This source did not return any episodes for this title.",
+                                actionLabel = "Retry",
+                                onAction = onRetryEpisodes,
+                                modifier = Modifier.padding(
+                                    horizontal = OtakuMetrics.ScreenHorizontal,
+                                    vertical = OtakuMetrics.Space12
+                                )
+                            )
+                        }
+                    }
+
+                    items(visibleEpisodes, key = { it.id }) { ep ->
+                        val epProgress = state.episodeProgress[ep.id]
+                        val isCurrentHistory = history?.episodeId == ep.id
+                        val progressFraction = epProgress?.progressFraction
+                            ?: if (isCurrentHistory) history?.progressFraction ?: 0f else 0f
+                        val isCompleted = epProgress?.isCompleted
+                            ?: (isCurrentHistory && history?.isCompleted == true)
+                        val thumbUrl = ep.thumbnailUrl ?: backdropUrl ?: posterUrl
+                        val cleanTitle = ep.displayTitle?.takeIf { it.isNotBlank() } ?: ep.name
+                        val epMeta = buildList {
+                            ep.episodeNumber?.let { n ->
+                                val formatted = if (n % 1f == 0f) n.toInt().toString() else n.toString()
+                                add("EP $formatted")
+                            }
+                            ep.durationMinutes?.let { add("${it}m") }
+                            if (ep.uploadDateEpochMs > 0L) add(formatEpochMillis(ep.uploadDateEpochMs))
+                        }.joinToString(" • ")
+
+                        Surface(
+                            color = if (isCurrentHistory) OtakuColors.SurfaceHighlight else OtakuColors.Surface,
+                            shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                            border = BorderStroke(
+                                0.7.dp,
+                                if (isCurrentHistory) OtakuColors.SelectedControl.copy(alpha = 0.65f) else OtakuColors.Border
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(
+                                    horizontal = OtakuMetrics.ScreenHorizontal,
+                                    vertical = OtakuMetrics.Space4
+                                )
+                                .clickable { onSelectEpisode(ep, selectedDub, selectedSeason) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(108.dp)
+                                        .aspectRatio(16f / 9f)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(
+                                            Brush.linearGradient(
+                                                listOf(OtakuColors.SurfaceHighlight, OtakuColors.SurfaceElevated)
+                                            )
+                                        )
+                                ) {
+                                    if (!thumbUrl.isNullOrBlank()) {
+                                        AsyncImage(
+                                            model = buildImageModel(thumbUrl),
+                                            contentDescription = cleanTitle,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    }
+                                    if (progressFraction > 0f) {
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.BottomStart)
+                                                .fillMaxWidth()
+                                                .height(3.dp)
+                                                .background(Color.Black.copy(alpha = 0.55f))
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth(progressFraction.coerceIn(0f, 1f))
+                                                    .height(3.dp)
+                                                    .background(OtakuColors.Accent)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Text(
+                                        text = cleanTitle,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isCurrentHistory) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = OtakuColors.TextPrimary,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (epMeta.isNotEmpty()) {
+                                        Text(
+                                            text = epMeta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OtakuColors.TextMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (isCompleted || progressFraction > 0f) {
+                                        Text(
+                                            text = if (isCompleted) "Watched" else "${(progressFraction * 100).toInt()}% watched",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isCompleted) OtakuColors.StatusSuccess else OtakuColors.TextPrimary
+                                        )
+                                    }
+                                }
+
+                                Icon(
+                                    imageVector = if (isCompleted) OtakuIcons.Check else OtakuIcons.Play,
+                                    contentDescription = if (isCompleted) "Watched" else "Play episode",
+                                    tint = if (isCompleted) OtakuColors.StatusSuccess else OtakuColors.TextSecondary,
+                                    modifier = Modifier
+                                        .padding(end = 4.dp)
+                                        .size(OtakuMetrics.IconAction)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Single-choice Library Status Sheet using unified OtakuAdaptiveModal
+        if (showStatusSheet) {
+            OtakuAdaptiveModal(
+                title = "List Status",
+                subtitle = title,
+                onDismiss = { showStatusSheet = false }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = OtakuMetrics.ScreenHorizontal,
+                            end = OtakuMetrics.ScreenHorizontal,
+                            bottom = OtakuMetrics.Space16
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)
+                ) {
+                    OtakuSelectionRow(
+                        title = "Not in List",
+                        selected = currentStatus == null,
+                        onClick = {
+                            onClearLibraryStatus()
+                            showStatusSheet = false
+                        }
+                    )
+                    HorizontalDivider(
+                        color = OtakuColors.Border,
+                        thickness = 0.6.dp,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+                    LibraryStatus.entries.forEach { opt ->
+                        OtakuSelectionRow(
+                            title = opt.label,
+                            selected = currentStatus == opt,
+                            onClick = {
+                                if (currentStatus == opt) {
+                                    onClearLibraryStatus()
+                                } else {
+                                    onSetLibraryStatus(opt)
+                                }
+                                showStatusSheet = false
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        // Troubleshooting guide sheet for missing/unloaded extensions
+        if (showTroubleshootingSheet) {
+            OtakuTroubleshootingSheet(
+                extensionName = sourceLabel,
+                onOpenExtensions = onOpenExtensions,
+                onRetry = {
+                    showTroubleshootingSheet = false
+                    onRetryEpisodes()
+                },
+                onDismiss = { showTroubleshootingSheet = false }
+            )
+        }
+
+        // Grouped Stream Selector Bottom Sheet
+        if (state.showStreamPicker && state.resolvingEpisode != null) {
+            StreamSelectorSheet(
+                episodeName = state.resolvingEpisode.name,
+                streams = state.resolvedStreams,
+                preferredQuality = state.playerPrefs.preferredQuality,
+                preferredServerHost = state.playerPrefs.preferredServerHost,
+                error = state.streamResolutionError,
+                onSelectStream = { stream -> onSelectStream(state.resolvingEpisode, stream) },
+                onSetDefaultServer = onSetDefaultServer,
+                onDismiss = onDismissStreamPicker
+            )
+        }
+
+        // Legacy in-details source switcher (when no AniList ID linked)
+        if (state.showSourceSwitcher) {
+            SourceSwitcherSheet(
+                currentTitle = title,
+                currentSourceId = anime.sourceId,
+                sources = state.animeSources,
+                targetSource = state.switchTargetSource,
+                searchResults = state.switchSearchResults,
+                isSearching = state.isSearchingAlternateSource,
+                error = state.switchSourceError,
+                onSelectSourceToSearch = onSearchAlternateSource,
+                onSelectMatch = onSelectAlternateSourceMatch,
+                onDismiss = onDismissSourceSwitcher
+            )
+        }
+
+        // Find Streaming Sources Sheet (unified OtakuAdaptiveModal)
+        if (state.showFindSourcesSheet) {
+            var pendingSelection by remember(state.showFindSourcesSheet) {
+                mutableStateOf<Pair<AnimeSummary, String>?>(null)
+            }
+            var showOtherResults by remember(state.showFindSourcesSheet, state.findSourceQuery) {
+                mutableStateOf(false)
+            }
+            val aniListRef = state.currentAniListMedia
+
+            val classifiedGroups = remember(state.findSourceGroups, aniListRef, showOtherResults) {
+                state.findSourceGroups.map { group ->
+                    val ranked = group.items.map { item ->
+                        if (aniListRef != null) {
+                            SourceMatcher.classify(aniListRef, item, group.source.name)
+                        } else {
+                            ScoredSourceCandidate(
+                                anime = item,
+                                sourceName = group.source.name,
+                                score = 65,
+                                confidence = MatchConfidence.LIKELY
+                            )
+                        }
+                    }.sortedByDescending { it.score }
+                    val confident = ranked.filter { it.confidence == MatchConfidence.EXACT || it.confidence == MatchConfidence.LIKELY }
+                    val other = ranked.filter { it.confidence == MatchConfidence.UNCERTAIN || it.confidence == MatchConfidence.UNRELATED }
+                    Triple(group, confident, other)
+                }
+            }
+            val totalConfident = classifiedGroups.sumOf { it.second.size }
+            val totalOther = classifiedGroups.sumOf { it.third.size }
+
+            OtakuAdaptiveModal(
+                title = "Find Sources",
+                subtitle = "Results from installed extensions",
+                onDismiss = onDismissFindSources,
+                footer = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = OtakuMetrics.ScreenHorizontal,
+                                vertical = OtakuMetrics.Space12
+                            ),
+                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OtakuOutlinedButton(
+                            onClick = onDismissFindSources,
+                            modifier = Modifier.height(OtakuMetrics.ButtonHeight)
+                        ) {
+                            Text("Cancel", maxLines = 1, softWrap = false)
+                        }
+                        OtakuPrimaryButton(
+                            onClick = {
+                                pendingSelection?.let { (match, srcName) ->
+                                    onSelectFoundSource(match, srcName)
+                                }
+                            },
+                            enabled = pendingSelection != null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(OtakuMetrics.ButtonHeight)
+                        ) {
+                            Text("Use Source", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .imePadding()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
+                ) {
+                    OtakuSearchField(
+                        value = state.findSourceQuery,
+                        onValueChange = onUpdateFindSourceQuery,
+                        placeholder = "Search titles...",
+                        onSubmit = { onOpenFindSources(state.findSourceQuery) }
+                    )
+
+                    if (state.currentSourceLink != null) {
+                        OtakuTextButton(
+                            onClick = onClearSourceAndRetryAutoMatch,
+                            label = "Retry Match",
+                            color = OtakuColors.TextSecondary,
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    if (state.isFindingSources) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = OtakuColors.Accent,
+                            trackColor = OtakuColors.Border
+                        )
+                    }
+
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(320.dp),
+                        verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12),
+                        contentPadding = PaddingValues(bottom = OtakuMetrics.Space12)
+                    ) {
+                        if (state.animeSources.isEmpty()) {
+                            item {
+                                OtakuEmptyState(
+                                    title = "No extensions loaded",
+                                    description = "Install and load a CloudStream anime extension in Extensions first."
+                                )
+                            }
+                        } else {
+                            if (!state.isFindingSources && totalConfident == 0 && !showOtherResults) {
+                                item(key = "no_confident_match") {
+                                    OtakuEmptyState(
+                                        title = "No confident match found",
+                                        description = "Try searching with a Romaji, English, or Japanese title, or inspect other results.",
+                                        actionLabel = if (totalOther > 0) "Show Other ($totalOther)" else null,
+                                        onAction = if (totalOther > 0) {
+                                            { showOtherResults = true }
+                                        } else null
+                                    )
+                                }
+                            }
+
+                            items(classifiedGroups, key = { it.first.source.id }) { (group, confident, other) ->
+                                val visibleItems = if (showOtherResults) confident + other else confident
+                                if (group.error == null && !group.isLoading && visibleItems.isEmpty()) {
+                                    return@items
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)) {
+                                    Text(
+                                        text = "${group.source.name.uppercase(Locale.getDefault())}${if (group.isLoading) " • SEARCHING" else " (${visibleItems.size})"}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = OtakuColors.TextMuted
+                                    )
+                                    when {
+                                        group.error != null -> OtakuErrorBanner(
+                                            message = group.error,
+                                            actionLabel = "Retry",
+                                            onAction = { onOpenFindSources(state.findSourceQuery) }
+                                        )
+                                        else -> visibleItems.take(8).forEach { cand ->
+                                            val match = cand.anime
+                                            val isSelected = pendingSelection?.first?.id == match.id
+                                            val confLabel = cand.confidence.label
+                                            Surface(
+                                                color = if (isSelected) OtakuColors.SurfaceHighlight else OtakuColors.SurfaceElevated,
+                                                shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                                                border = BorderStroke(
+                                                    width = if (isSelected) 1.2.dp else 0.7.dp,
+                                                    color = if (isSelected) OtakuColors.SelectedControl else OtakuColors.Border
+                                                ),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clickable { pendingSelection = match to group.source.name }
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier.padding(10.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(42.dp, 62.dp)
+                                                            .clip(RoundedCornerShape(8.dp))
+                                                            .background(OtakuColors.SurfaceHighlight)
+                                                    ) {
+                                                        if (!match.thumbnailUrl.isNullOrBlank()) {
+                                                            AsyncImage(
+                                                                model = match.thumbnailUrl,
+                                                                contentDescription = match.title,
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier.fillMaxSize()
+                                                            )
+                                                        }
+                                                    }
+                                                    Column(
+                                                        modifier = Modifier.weight(1f),
+                                                        verticalArrangement = Arrangement.spacedBy(3.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = match.title,
+                                                            style = MaterialTheme.typography.bodyMedium,
+                                                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                                            color = OtakuColors.TextPrimary,
+                                                            maxLines = 2,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        val meta = listOfNotNull(
+                                                            confLabel,
+                                                            match.mediaType,
+                                                            if (confLabel == null) "Other result" else null
+                                                        ).joinToString(" • ")
+                                                        Text(
+                                                            text = meta,
+                                                            style = MaterialTheme.typography.labelSmall,
+                                                            color = if (cand.confidence == MatchConfidence.EXACT) OtakuColors.TextPrimary else OtakuColors.TextMuted,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                    }
+                                                    if (isSelected) {
+                                                        Icon(
+                                                            imageVector = OtakuIcons.Check,
+                                                            contentDescription = "Selected",
+                                                            tint = OtakuColors.TextPrimary,
+                                                            modifier = Modifier.size(OtakuMetrics.IconAction)
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (!state.isFindingSources && totalOther > 0 && totalConfident > 0) {
+                                item(key = "toggle_other_results") {
+                                    OtakuTextButton(
+                                        onClick = { showOtherResults = !showOtherResults },
+                                        label = if (showOtherResults) "Hide other results" else "Show other results ($totalOther)",
+                                        color = OtakuColors.TextSecondary,
+                                        modifier = Modifier.fillMaxWidth()
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // AniList Correct Match Sheet (unified OtakuAdaptiveModal)
+        if (state.showCorrectMatchSheet) {
+            OtakuAdaptiveModal(
+                title = "Correct Match",
+                subtitle = "Search AniList for the right entry",
+                onDismiss = onDismissCorrectMatch,
+                footer = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = OtakuMetrics.ScreenHorizontal,
+                                vertical = OtakuMetrics.Space12
+                            ),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        OtakuOutlinedButton(onClick = onDismissCorrectMatch, compact = true) {
+                            Text("Close", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .imePadding()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
+                ) {
+                    OtakuSearchField(
+                        value = state.correctMatchQuery,
+                        onValueChange = onSearchCorrectMatch,
+                        placeholder = "Search anime..."
+                    )
+                    if (state.isSearchingCorrectMatch) {
+                        LinearProgressIndicator(
+                            modifier = Modifier.fillMaxWidth(),
+                            color = OtakuColors.Accent,
+                            trackColor = OtakuColors.Border
+                        )
+                    }
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(280.dp),
+                        verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8),
+                        contentPadding = PaddingValues(bottom = OtakuMetrics.Space8)
+                    ) {
+                        items(state.correctMatchResults, key = { it.id }) { cand ->
+                            Surface(
+                                color = OtakuColors.SurfaceElevated,
+                                shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                                border = BorderStroke(0.7.dp, OtakuColors.Border),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectCorrectMatch(cand) }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(40.dp, 60.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(OtakuColors.SurfaceHighlight)
+                                    ) {
+                                        if (!cand.coverImageUrl.isNullOrBlank()) {
+                                            AsyncImage(
+                                                model = cand.coverImageUrl,
+                                                contentDescription = cand.displayTitle,
+                                                contentScale = ContentScale.Crop,
+                                                modifier = Modifier.fillMaxSize()
+                                            )
+                                        }
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = cand.displayTitle,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = OtakuColors.TextPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = listOfNotNull(cand.format, cand.seasonYear?.toString()).joinToString(" • "),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OtakuColors.TextMuted
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CastMemberCard(
+    actor: AnimeActor,
+    imageModel: Any?,
+    vaImageModel: Any? = null
+) {
+    Surface(
+        color = OtakuColors.Surface,
+        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+        border = BorderStroke(0.7.dp, OtakuColors.Border),
+        modifier = Modifier.width(126.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(OtakuMetrics.Space12),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(OtakuColors.SurfaceHighlight),
+                contentAlignment = Alignment.Center
+            ) {
+                if (imageModel != null) {
+                    AsyncImage(
+                        model = imageModel,
+                        contentDescription = actor.name,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    Text(
+                        text = actor.name.take(1).uppercase(Locale.getDefault()),
+                        style = MaterialTheme.typography.titleMedium,
+                        color = OtakuColors.TextSecondary
+                    )
+                }
+            }
+            Text(
+                text = actor.name,
+                style = MaterialTheme.typography.labelMedium,
+                color = OtakuColors.TextPrimary,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+            val roleLabel = actor.roleString ?: actor.role
+            if (!roleLabel.isNullOrBlank()) {
+                Text(
+                    text = roleLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OtakuColors.TextMuted,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (!actor.voiceActorName.isNullOrBlank()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    if (vaImageModel != null) {
+                        AsyncImage(
+                            model = vaImageModel,
+                            contentDescription = actor.voiceActorName,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                    Text(
+                        text = actor.voiceActorName,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OtakuColors.TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatEpochSeconds(unixSeconds: Long): String {
+    return runCatching {
+        SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()).format(Date(unixSeconds * 1000L))
+    }.getOrDefault("")
+}
+
+private fun formatEpochMillis(epochMs: Long): String {
+    return runCatching {
+        SimpleDateFormat("MMM d, yyyy", Locale.getDefault()).format(Date(epochMs))
+    }.getOrDefault("")
+}

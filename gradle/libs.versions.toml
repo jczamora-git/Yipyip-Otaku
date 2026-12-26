@@ -13,6 +13,7 @@ coil = "3.3.0"
 cloudstreamLibrary = "4.9.1"
 nicehttp = "0.4.18"
 jsoup = "1.22.1"
+gson = "2.11.0"
 jackson = "2.13.1"
 rhino = "1.8.1"
 junit = "4.13.2"
@@ -50,6 +51,7 @@ cloudstream-library = { module = "com.github.recloudstream.cloudstream:library-a
 kotlin-reflect = { module = "org.jetbrains.kotlin:kotlin-reflect", version.ref = "kotlin" }
 nicehttp = { module = "com.github.Blatzar:NiceHttp", version.ref = "nicehttp" }
 jsoup = { module = "org.jsoup:jsoup", version.ref = "jsoup" }
+gson = { module = "com.google.code.gson:gson", version.ref = "gson" }
 jackson-module-kotlin = { module = "com.fasterxml.jackson.module:jackson-module-kotlin", version.ref = "jackson" }
 jackson-databind = { module = "com.fasterxml.jackson.core:jackson-databind", version.ref = "jackson" }
 rhino = { module = "org.mozilla:rhino", version.ref = "rhino" }
