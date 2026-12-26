@@ -70,6 +70,7 @@ fun UpdateBottomSheet(
         is UpdateState.CheckFailed -> "Update check failed"
         is UpdateState.UpdateAvailable -> "Update available"
         is UpdateState.Downloading -> "Downloading update"
+        is UpdateState.DownloadFailed -> "Download failed"
         is UpdateState.Downloaded -> "Verifying update"
         is UpdateState.ValidationFailed -> "Unable to install update"
         is UpdateState.ReadyToInstall -> "Ready to install"
