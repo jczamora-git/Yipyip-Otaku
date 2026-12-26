@@ -1,0 +1,8 @@
+<resources>
+    <style name="Theme.YipyipOtaku" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/otaku_background</item>
+        <item name="android:statusBarColor">@color/otaku_background</item>
+        <item name="android:navigationBarColor">@color/otaku_background</item>
+    </style>
+    <color name="otaku_background">#101114</color>
+</resources>

@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!--
+        Android 11+ (API 30+) package visibility evaluation:
+        Targeted <queries> cannot match arbitrary third-party extension package names or
+        <uses-feature> declarations (tachiyomi.extension / tachiyomi.animeextension) because
+        extension APKs do not share a mandatory intent action or fixed package name list.
+        QUERY_ALL_PACKAGES is therefore required for discovering already-installed shared
+        extensions via PackageManager.
+
+        Distribution note: Google Play restricts QUERY_ALL_PACKAGES to apps with a qualifying
+        core purpose; Yipyip Otaku is distributed independently (sideload/direct APK).
+        Private app-internal extensions inside other apps' sandboxes are never accessed.
+    -->
+    <uses-permission
+        android:name="android.permission.QUERY_ALL_PACKAGES"
+        tools:ignore="QueryAllPackagesPermission" />
+
+    <!-- Targeted visibility declarations for host app interoperability (non-exhaustive). -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".YipyipOtakuApplication"
+        android:allowBackup="false"
+        android:label="@string/app_name"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.YipyipOtaku">
+
+        <activity
+            android:name=".MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden"
+            android:exported="true"
+            android:theme="@style/Theme.YipyipOtaku">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+    </application>
+
+</manifest>
