@@ -89,6 +89,7 @@ object SubtitleAppearanceHelper {
         }
     }
 
+    @OptIn(UnstableApi::class)
     fun resolveEdgeType(edgeStyle: SubtitleEdgeStyle): Int = when (edgeStyle) {
         SubtitleEdgeStyle.NONE -> CaptionStyleCompat.EDGE_TYPE_NONE
         SubtitleEdgeStyle.OUTLINE -> CaptionStyleCompat.EDGE_TYPE_OUTLINE
