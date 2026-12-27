@@ -89,7 +89,11 @@ fun SettingsScreen(
     onDisableDeveloperMode: () -> Unit,
     onClearSearchHistory: () -> Unit,
     onClearWatchHistory: () -> Unit,
-    onClearMetadataCache: () -> Unit
+    onClearMetadataCache: () -> Unit,
+    onSetPersonalizedRecs: (Boolean) -> Unit = {},
+    onSetSurpriseRecs: (Boolean) -> Unit = {},
+    onUndoRejectedRec: (Int) -> Unit = {},
+    onClearRecFeedback: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = state.playerPrefs
@@ -98,6 +102,7 @@ fun SettingsScreen(
     var highlightedId by remember { mutableStateOf<String?>(null) }
     var showSpeedPicker by remember { mutableStateOf(false) }
     var showThresholdPicker by remember { mutableStateOf(false) }
+    var showManageRecsSheet by remember { mutableStateOf(false) }
     var pendingConfirm by remember { mutableStateOf<DestructiveSettingAction?>(null) }
     val q = searchQuery.trim()
     val isSearching = q.isNotEmpty()
@@ -123,6 +128,9 @@ fun SettingsScreen(
     val showSearchHist = show(SettingsDestination.CLEAR_SEARCH_HISTORY)
     val showWatchHist = show(SettingsDestination.CLEAR_WATCH_HISTORY)
     val showMetaCache = show(SettingsDestination.CLEAR_METADATA_CACHE)
+    val showPersonalizedRecs = show(SettingsDestination.PERSONALIZED_RECOMMENDATIONS)
+    val showSurpriseRecs = show(SettingsDestination.SURPRISE_RECOMMENDATIONS)
+    val showManageRecs = show(SettingsDestination.MANAGE_RECOMMENDATIONS)
     val showAutoUpdates = show(SettingsDestination.AUTO_CHECK_UPDATES)
     val showCheckUpdates = show(SettingsDestination.CHECK_UPDATES)
     val showVersion = show(SettingsDestination.INSTALLED_VERSION)
@@ -154,6 +162,7 @@ fun SettingsScreen(
             SettingsDestination.CLEAR_SEARCH_HISTORY -> pendingConfirm = DestructiveSettingAction.CLEAR_SEARCH_HISTORY
             SettingsDestination.CLEAR_WATCH_HISTORY -> pendingConfirm = DestructiveSettingAction.CLEAR_WATCH_HISTORY
             SettingsDestination.CLEAR_METADATA_CACHE -> pendingConfirm = DestructiveSettingAction.CLEAR_METADATA_CACHE
+            SettingsDestination.MANAGE_RECOMMENDATIONS -> showManageRecsSheet = true
             SettingsDestination.CHECK_UPDATES -> onCheckForUpdates()
             SettingsDestination.HELP_GETTING_STARTED -> onOpenHelp(HelpTopic.GETTING_STARTED)
             SettingsDestination.HELP_PLAYER_GESTURES -> onOpenHelp(HelpTopic.PLAYER_GESTURES)
@@ -169,6 +178,8 @@ fun SettingsScreen(
             }
             SettingsDestination.AUTOPLAY,
             SettingsDestination.AUTO_MARK_WATCHED,
+            SettingsDestination.PERSONALIZED_RECOMMENDATIONS,
+            SettingsDestination.SURPRISE_RECOMMENDATIONS,
             SettingsDestination.AUTO_CHECK_UPDATES,
             SettingsDestination.INSTALLED_VERSION -> {
                 searchQuery = ""
@@ -222,6 +233,8 @@ fun SettingsScreen(
                             SettingsDestination.COMPLETION_THRESHOLD -> "${prefs.watchedThresholdPercent}%"
                             SettingsDestination.AUTOPLAY -> if (prefs.autoPlayNext) "On" else "Off"
                             SettingsDestination.AUTO_MARK_WATCHED -> if (prefs.autoMarkWatched) "On" else "Off"
+                            SettingsDestination.PERSONALIZED_RECOMMENDATIONS -> if (state.recommendationPrefs.personalizedEnabled) "On" else "Off"
+                            SettingsDestination.SURPRISE_RECOMMENDATIONS -> if (state.recommendationPrefs.surpriseEnabled) "On" else "Off"
                             SettingsDestination.AUTO_CHECK_UPDATES -> if (autoCheckUpdates) "On" else "Off"
                             SettingsDestination.INSTALLED_VERSION -> "v${BuildConfig.VERSION_NAME}"
                             else -> null
@@ -405,6 +418,48 @@ fun SettingsScreen(
                             title = "Clear Metadata Cache",
                             subtitle = "Refreshes AniList cache; keeps library safe",
                             onClick = { pendingConfirm = DestructiveSettingAction.CLEAR_METADATA_CACHE }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5a. RECOMMENDATIONS
+        if (showPersonalizedRecs || showSurpriseRecs || showManageRecs) {
+            item(key = "sec_recommendations") {
+                SettingsGroup(
+                    title = "RECOMMENDATIONS",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    var rendered = false
+                    if (showPersonalizedRecs) {
+                        SettingsSwitchRow(
+                            icon = OtakuIcons.Sparkle,
+                            title = "Personalized Recommendations",
+                            subtitle = "Show For You and Because You Watched on Home",
+                            checked = state.recommendationPrefs.personalizedEnabled,
+                            onCheckedChange = onSetPersonalizedRecs
+                        )
+                        rendered = true
+                    }
+                    if (showSurpriseRecs) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsSwitchRow(
+                            icon = OtakuIcons.Bell,
+                            title = "Surprise Recommendations",
+                            subtitle = "Occasional suggestion when idle on Home",
+                            checked = state.recommendationPrefs.surpriseEnabled,
+                            onCheckedChange = onSetSurpriseRecs
+                        )
+                        rendered = true
+                    }
+                    if (showManageRecs) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Settings,
+                            title = "Manage Recommendation Preferences",
+                            subtitle = "${state.interestedRecommendations.size} interested · ${state.rejectedRecommendations.size} hidden",
+                            onClick = { showManageRecsSheet = true }
                         )
                     }
                 }
@@ -625,6 +680,77 @@ fun SettingsScreen(
                             showThresholdPicker = false
                         }
                     )
+                }
+            }
+        }
+    }
+
+    // Manage Recommendation Preferences Modal
+    if (showManageRecsSheet) {
+        val rejectedList = state.rejectedRecommendations.values.sortedByDescending { it.savedAtMs }
+        OtakuAdaptiveModal(
+            title = "Recommendation Preferences",
+            subtitle = "Undo hidden titles or reset recommendation feedback",
+            onDismiss = { showManageRecsSheet = false },
+            footer = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
+                    horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (state.interestedRecommendations.isNotEmpty() || rejectedList.isNotEmpty()) {
+                        OtakuOutlinedButton(
+                            onClick = {
+                                onClearRecFeedback()
+                                Toast.makeText(context, "Recommendation feedback cleared", Toast.LENGTH_SHORT).show()
+                                showManageRecsSheet = false
+                            },
+                            compact = true
+                        ) {
+                            Text("Clear All", maxLines = 1, softWrap = false)
+                        }
+                    }
+                    OtakuPrimaryButton(
+                        onClick = { showManageRecsSheet = false },
+                        compact = true,
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Done", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space8),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (rejectedList.isEmpty()) {
+                    Text(
+                        text = "No titles are marked \"Not for me\". You currently have ${state.interestedRecommendations.size} Interested title(s).",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OtakuColors.TextSecondary
+                    )
+                } else {
+                    Text(
+                        text = "Hidden titles (tap to restore):",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OtakuColors.TextMuted
+                    )
+                    rejectedList.take(15).forEach { snap ->
+                        OtakuSelectionRow(
+                            title = snap.title,
+                            subtitle = "Marked Not for me · Tap to restore",
+                            selected = false,
+                            onClick = {
+                                onUndoRejectedRec(snap.anilistId)
+                                Toast.makeText(context, "Restored ${snap.title}", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
                 }
             }
         }

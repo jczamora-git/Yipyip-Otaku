@@ -16,13 +16,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationItem
+import com.jeiziproductions.yipyip.otaku.core.recommendations.SurpriseRecommendationPolicy
 import com.jeiziproductions.yipyip.otaku.core.update.UpdatePreferencesStore
 import com.jeiziproductions.yipyip.otaku.core.update.UpdateRepository
 import com.jeiziproductions.yipyip.otaku.core.update.UpdateState
@@ -48,9 +52,11 @@ import com.jeiziproductions.yipyip.otaku.ui.screens.LibraryCategory
 import com.jeiziproductions.yipyip.otaku.ui.screens.LibraryCategoryScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.LibraryScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.OtakuPlayerScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.SearchScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.SettingsScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.SubtitleSettingsScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.SurpriseRecommendationSheet
 import com.jeiziproductions.yipyip.otaku.ui.screens.UpdateBottomSheet
 import com.jeiziproductions.yipyip.otaku.ui.screens.YipyipScreen
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
@@ -77,7 +83,8 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
             cloudStreamManager = app.cloudStreamRepositoryManager,
             router = app.sourceRouter,
             libraryStore = app.libraryStore,
-            aniListClient = app.aniListClient
+            aniListClient = app.aniListClient,
+            recommendationStore = app.recommendationStore
         )
     )
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -115,10 +122,59 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
     }
 
     val overlay = state.activeOverlay
+    var isHomeScrolling by remember { mutableStateOf(false) }
+    var surpriseAttemptedThisSession by remember { mutableStateOf(false) }
+    var activeSurpriseItem by remember { mutableStateOf<RecommendationItem?>(null) }
 
     LaunchedEffect(overlay, state.selectedTab, state.showStreamPicker, updateState) {
         if (overlay == null && state.selectedTab == OtakuTab.HOME && !state.showStreamPicker) {
             updateVm.tryPresentQueuedPrompt()
+        }
+    }
+
+    LaunchedEffect(
+        overlay,
+        state.selectedTab,
+        state.showStreamPicker,
+        updateSheetVisible,
+        isHomeScrolling,
+        state.recommendationFeed.forYou,
+        state.recommendationPrefs
+    ) {
+        if (overlay != null ||
+            state.selectedTab != OtakuTab.HOME ||
+            state.showStreamPicker ||
+            updateSheetVisible ||
+            isHomeScrolling ||
+            surpriseAttemptedThisSession ||
+            activeSurpriseItem != null
+        ) {
+            return@LaunchedEffect
+        }
+        val candidate = state.recommendationFeed.forYou.firstOrNull {
+            it.media.id !in state.rejectedRecommendations
+        } ?: return@LaunchedEffect
+
+        kotlinx.coroutines.delay(SurpriseRecommendationPolicy.IDLE_DELAY_MS)
+        val roll = kotlin.random.Random.nextDouble()
+        val eligible = SurpriseRecommendationPolicy.isEligible(
+            surpriseEnabled = state.recommendationPrefs.surpriseEnabled,
+            personalizedEnabled = state.recommendationPrefs.personalizedEnabled,
+            isFirstLaunch = false,
+            hasSufficientActivity = state.recommendationFeed.hasSufficientActivity,
+            shownThisSession = surpriseAttemptedThisSession,
+            lastShownAtMs = state.recommendationPrefs.lastSurpriseShownAtMs,
+            nowMs = System.currentTimeMillis(),
+            isIdleOnHome = state.selectedTab == OtakuTab.HOME,
+            hasActiveOverlayOrDialog = state.activeOverlay != null || state.showStreamPicker || updateSheetVisible,
+            isScrolling = isHomeScrolling,
+            randomRoll = roll,
+            hasCandidate = true
+        )
+        surpriseAttemptedThisSession = true
+        if (eligible) {
+            activeSurpriseItem = candidate
+            vm.recordSurpriseRecommendationShown()
         }
     }
 
@@ -288,7 +344,11 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
             onDisableDeveloperMode = { vm.setDeveloperModeEnabled(false) },
             onClearSearchHistory = vm::clearSearchHistory,
             onClearWatchHistory = vm::clearWatchHistory,
-            onClearMetadataCache = vm::clearMetadataCache
+            onClearMetadataCache = vm::clearMetadataCache,
+            onSetPersonalizedRecs = vm::setPersonalizedRecommendationsEnabled,
+            onSetSurpriseRecs = vm::setSurpriseRecommendationsEnabled,
+            onUndoRejectedRec = vm::undoRecommendationNotForMe,
+            onClearRecFeedback = vm::clearRecommendationFeedback
         )
         if (updateSheetVisible) {
             UpdateBottomSheet(
@@ -335,21 +395,21 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
     }
 
     if (overlay == OtakuOverlay.RecommendationsRoute) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(OtakuColors.Background)
-        ) {
-            OtakuPageHeader(
-                title = "Recommendations",
-                onBack = { vm.navigateBack() }
-            )
-            com.jeiziproductions.yipyip.otaku.ui.components.OtakuEmptyState(
-                title = "Recommendations",
-                description = "Personalized recommendations are loading in the next update.",
-                modifier = Modifier.padding(com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics.ScreenHorizontal)
-            )
+        val savedAniListIds = remember(state.savedAnime) {
+            state.savedAnime.mapNotNull { it.anilistId }.toSet()
         }
+        RecommendationsScreen(
+            feed = state.recommendationFeed,
+            interested = state.interestedRecommendations,
+            savedAniListIds = savedAniListIds,
+            initialTab = state.recommendationsInitialTab,
+            onBack = { vm.navigateBack() },
+            onOpenAniListAnime = vm::openAniListAnime,
+            onMarkInterested = vm::markRecommendationInterested,
+            onRemoveInterested = vm::removeRecommendationInterested,
+            onMarkNotForMe = vm::markRecommendationNotForMe,
+            onSaveToWatchlist = vm::saveRecommendationToWatchlist
+        )
         return
     }
 
@@ -455,7 +515,9 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
                         onOpenGenre = vm::openGenres,
                         onOpenAiringCalendar = vm::openAiringCalendar,
                         onRefreshDiscovery = vm::refreshDiscovery,
-                        onSaveHomeSectionOrder = vm::saveHomeSectionOrder
+                        onSaveHomeSectionOrder = vm::saveHomeSectionOrder,
+                        onOpenRecommendations = vm::openRecommendations,
+                        onScrollingChanged = { isHomeScrolling = it }
                     )
                     OtakuTab.SEARCH -> SearchScreen(
                         state = state,
@@ -503,6 +565,27 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
             onOpenUnknownSourcesSettings = { updateVm.openUnknownSourcesSettings(app) },
             onRecheckPermission = { updateVm.recheckInstallPermissionAndProceed(app) },
             onDismiss = updateVm::dismissSheet
+        )
+    }
+
+    activeSurpriseItem?.let { surprise ->
+        SurpriseRecommendationSheet(
+            item = surprise,
+            onOpenAnime = { media ->
+                activeSurpriseItem = null
+                vm.openAniListAnime(media)
+            },
+            onInterested = { media ->
+                vm.markRecommendationInterested(media)
+                activeSurpriseItem = null
+            },
+            onNotForMe = { media ->
+                vm.markRecommendationNotForMe(media)
+                activeSurpriseItem = null
+            },
+            onDismissNeutral = {
+                activeSurpriseItem = null
+            }
         )
     }
 }

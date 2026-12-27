@@ -18,6 +18,9 @@ enum class SettingsDestination {
     CLEAR_SEARCH_HISTORY,
     CLEAR_WATCH_HISTORY,
     CLEAR_METADATA_CACHE,
+    PERSONALIZED_RECOMMENDATIONS,
+    SURPRISE_RECOMMENDATIONS,
+    MANAGE_RECOMMENDATIONS,
     AUTO_CHECK_UPDATES,
     CHECK_UPDATES,
     INSTALLED_VERSION,
@@ -148,6 +151,31 @@ object SettingsSearchIndex {
             title = "Clear Metadata Cache",
             description = "Refreshes AniList cache; keeps library safe",
             keywords = listOf("library", "data", "cache", "metadata", "anilist", "clear cache", "refresh")
+        ),
+        // RECOMMENDATIONS
+        SettingsSearchEntry(
+            id = "personalized_recommendations",
+            destination = SettingsDestination.PERSONALIZED_RECOMMENDATIONS,
+            section = "RECOMMENDATIONS",
+            title = "Personalized Recommendations",
+            description = "Show For You and Because You Watched rails on Home",
+            keywords = listOf("recommendations", "personalized", "for you", "because you watched", "suggestions", "home")
+        ),
+        SettingsSearchEntry(
+            id = "surprise_recommendations",
+            destination = SettingsDestination.SURPRISE_RECOMMENDATIONS,
+            section = "RECOMMENDATIONS",
+            title = "Surprise Recommendations",
+            description = "Occasional monochrome suggestion sheet when idle on Home",
+            keywords = listOf("recommendations", "surprise", "popup", "sheet", "occasional", "suggestions", "cooldown")
+        ),
+        SettingsSearchEntry(
+            id = "manage_recommendations",
+            destination = SettingsDestination.MANAGE_RECOMMENDATIONS,
+            section = "RECOMMENDATIONS",
+            title = "Manage Recommendation Preferences",
+            description = "Review Interested items or restore Not for me titles",
+            keywords = listOf("recommendations", "preferences", "interested", "not for me", "feedback", "undo", "reset", "rejected")
         ),
         // UPDATE
         SettingsSearchEntry(

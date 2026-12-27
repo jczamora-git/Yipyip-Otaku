@@ -29,6 +29,12 @@ import com.jeiziproductions.yipyip.otaku.core.library.SavedAnimeEntry
 import com.jeiziproductions.yipyip.otaku.core.library.SubtitleAppearancePrefs
 import com.jeiziproductions.yipyip.otaku.core.library.ViewingStats
 import com.jeiziproductions.yipyip.otaku.core.library.WatchHistoryEntry
+import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationEngine
+import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationFeed
+import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationItem
+import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationPreferences
+import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationSnapshot
+import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationStore
 import com.jeiziproductions.yipyip.otaku.core.matching.AutoMatchOutcome
 import com.jeiziproductions.yipyip.otaku.core.matching.SourceMatcher
 import com.jeiziproductions.yipyip.otaku.core.model.AnimeDetails
@@ -212,7 +218,13 @@ data class OtakuAppState(
     val playerPrefs: PlayerPreferences = PlayerPreferences(),
     val currentAnimePlaybackPrefs: AnimePlaybackPreferences = AnimePlaybackPreferences(),
     val subtitleOffsets: Map<String, Long> = emptyMap(),
-    val homeSectionOrder: List<HomeSectionId> = HomeSectionId.DEFAULT_ORDER
+    val homeSectionOrder: List<HomeSectionId> = HomeSectionId.DEFAULT_ORDER,
+    val recommendationPrefs: RecommendationPreferences = RecommendationPreferences(),
+    val interestedRecommendations: Map<Int, RecommendationSnapshot> = emptyMap(),
+    val rejectedRecommendations: Map<Int, RecommendationSnapshot> = emptyMap(),
+    val recommendationFeed: RecommendationFeed = RecommendationFeed(),
+    val recommendationsInitialTab: com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab =
+        com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab.FOR_YOU
 ) {
     val activeOverlay: OtakuOverlay? get() = overlayStack.lastOrNull()
     val continueWatching: List<WatchHistoryEntry> get() = watchHistory.filterNot { it.isCompleted }
@@ -257,7 +269,8 @@ class OtakuViewModel(
     private val cloudStreamManager: CloudStreamRepositoryManager,
     private val router: SourceRouter,
     private val libraryStore: OtakuLibraryStore,
-    private val aniListClient: AniListClient
+    private val aniListClient: AniListClient,
+    private val recommendationStore: RecommendationStore? = null
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(OtakuAppState(seasonalLabel = aniListClient.currentSeason().label))
@@ -272,6 +285,17 @@ class OtakuViewModel(
     private var genreJob: Job? = null
     // In-memory cache of ambiguous/empty auto-match results: anilistId -> checkedAtMs
     private val autoMatchNegativeCache = mutableMapOf<Int, Long>()
+    private val knownAniListMedia = MutableStateFlow<Map<Int, AniListMedia>>(emptyMap())
+    private val _recInterestedFallback = MutableStateFlow<Map<Int, RecommendationSnapshot>>(emptyMap())
+    private val _recRejectedFallback = MutableStateFlow<Map<Int, RecommendationSnapshot>>(emptyMap())
+    private val _recPrefsFallback = MutableStateFlow(RecommendationPreferences())
+
+    private val recInterestedFlow: StateFlow<Map<Int, RecommendationSnapshot>>
+        get() = recommendationStore?.interested ?: _recInterestedFallback
+    private val recRejectedFlow: StateFlow<Map<Int, RecommendationSnapshot>>
+        get() = recommendationStore?.rejected ?: _recRejectedFallback
+    private val recPrefsFlow: StateFlow<RecommendationPreferences>
+        get() = recommendationStore?.preferences ?: _recPrefsFallback
 
     val uiState: StateFlow<OtakuAppState> = combine(
         localState,
@@ -310,8 +334,16 @@ class OtakuViewModel(
                 animePrefsMap,
                 subOffsets
             )
+        },
+        combine(
+            recInterestedFlow,
+            recRejectedFlow,
+            recPrefsFlow,
+            knownAniListMedia
+        ) { interested, rejected, recPrefs, knownMedia ->
+            RecTuple(interested, rejected, recPrefs, knownMedia)
         }
-    ) { local, cs, enginePair, lib ->
+    ) { local, cs, enginePair, lib, rec ->
         val (repos, plugins, csBusy, restoreState) = cs
         val (engineStatus, snap) = enginePair
         val animeSources = snap.animeDescriptors
@@ -322,6 +354,24 @@ class OtakuViewModel(
             router.selectSource(resolvedSelected.id)
         }
         val activeAnimePrefs = local.currentAnime?.id?.let { lib.animePrefsMap[it] } ?: AnimePlaybackPreferences()
+        val pool = buildList {
+            addAll(local.trendingFeed.items)
+            addAll(local.popularFeed.items)
+            addAll(local.topRatedFeed.items)
+            addAll(local.seasonalFeed.items)
+            addAll(local.recentlyAiredFeed.items)
+            addAll(rec.knownMedia.values)
+        }
+        val stats = libraryStore.computeViewingStats()
+        val recFeed = RecommendationEngine.generate(
+            candidatePool = pool,
+            savedAnime = lib.saved,
+            stats = stats,
+            interested = rec.interested,
+            rejected = rec.rejected,
+            knownMediaById = rec.knownMedia,
+            personalizedEnabled = rec.prefs.personalizedEnabled
+        )
         local.copy(
             animeSources = animeSources,
             selectedSource = resolvedSelected,
@@ -338,12 +388,23 @@ class OtakuViewModel(
             playerPrefs = lib.prefs,
             currentAnimePlaybackPrefs = activeAnimePrefs,
             subtitleOffsets = lib.subtitleOffsets,
-            homeSectionOrder = lib.homeOrder
+            homeSectionOrder = lib.homeOrder,
+            recommendationPrefs = rec.prefs,
+            interestedRecommendations = rec.interested,
+            rejectedRecommendations = rec.rejected,
+            recommendationFeed = recFeed
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = OtakuAppState()
+    )
+
+    private data class RecTuple(
+        val interested: Map<Int, RecommendationSnapshot>,
+        val rejected: Map<Int, RecommendationSnapshot>,
+        val prefs: RecommendationPreferences,
+        val knownMedia: Map<Int, AniListMedia>
     )
 
     private data class HistAndOrder(
@@ -1065,6 +1126,7 @@ class OtakuViewModel(
         enrichJob = viewModelScope.launch {
             val resolvedMedia = when (val res = aniListClient.fetchMediaDetails(media.id)) {
                 is AniListResult.Success -> {
+                    cacheKnownAniListMedia(res.data)
                     if (localState.value.currentAnime?.id == summary.id) {
                         localState.update {
                             it.copy(
@@ -1382,7 +1444,10 @@ class OtakuViewModel(
         localState.update { it.copy(isEnrichingDetails = true, currentAniListMedia = media) }
         viewModelScope.launch {
             val full = when (val res = aniListClient.fetchMediaDetails(media.id)) {
-                is AniListResult.Success -> res.data
+                is AniListResult.Success -> {
+                    cacheKnownAniListMedia(res.data)
+                    res.data
+                }
                 is AniListResult.Failure -> media
             }
             if (localState.value.currentAnime?.id == anime.id) {
@@ -1764,11 +1829,81 @@ class OtakuViewModel(
         }
     }
 
-    fun openRecommendations() {
+    fun openRecommendations(
+        initialTab: com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab =
+            com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab.FOR_YOU
+    ) {
         localState.update {
             it.copy(
+                recommendationsInitialTab = initialTab,
                 overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.RecommendationsRoute } + OtakuOverlay.RecommendationsRoute
             )
+        }
+    }
+
+    fun markRecommendationInterested(media: AniListMedia) {
+        val snap = RecommendationSnapshot.from(media)
+        recommendationStore?.markInterested(snap)
+        knownAniListMedia.update { it + (media.id to media) }
+    }
+
+    fun removeRecommendationInterested(anilistId: Int) {
+        recommendationStore?.removeInterested(anilistId)
+    }
+
+    fun markRecommendationNotForMe(media: AniListMedia) {
+        val snap = RecommendationSnapshot.from(media)
+        recommendationStore?.markNotForMe(snap)
+    }
+
+    fun undoRecommendationNotForMe(anilistId: Int) {
+        recommendationStore?.undoNotForMe(anilistId)
+    }
+
+    fun clearRecommendationFeedback() {
+        recommendationStore?.clearAllFeedback()
+    }
+
+    fun saveRecommendationToWatchlist(media: AniListMedia) {
+        val existing = libraryStore.findSavedEntry("anilist:${media.id}", anilistId = media.id)
+        if (existing != null) return
+        val summary = AnimeSummary(
+            id = "anilist:${media.id}",
+            url = "https://anilist.co/anime/${media.id}",
+            title = media.displayTitle,
+            thumbnailUrl = media.coverImageUrl,
+            sourceId = "anilist",
+            mediaType = media.format
+        )
+        libraryStore.setLibraryStatus(
+            anime = summary,
+            sourceName = "AniList Catalog",
+            status = LibraryStatus.PLAN_TO_WATCH,
+            anilistId = media.id
+        )
+    }
+
+    fun setPersonalizedRecommendationsEnabled(enabled: Boolean) {
+        recommendationStore?.setPersonalizedEnabled(enabled)
+    }
+
+    fun setSurpriseRecommendationsEnabled(enabled: Boolean) {
+        recommendationStore?.setSurpriseEnabled(enabled)
+    }
+
+    fun recordSurpriseRecommendationShown() {
+        recommendationStore?.recordSurpriseShown()
+    }
+
+    fun cacheKnownAniListMedia(media: AniListMedia) {
+        if (media.id <= 0) return
+        knownAniListMedia.update { current ->
+            val prev = current[media.id]
+            if (prev == null || media.recommendations.size >= prev.recommendations.size) {
+                current + (media.id to media)
+            } else {
+                current
+            }
         }
     }
 
@@ -2180,11 +2315,12 @@ class OtakuViewModel(
         private val cloudStreamManager: CloudStreamRepositoryManager,
         private val router: SourceRouter,
         private val libraryStore: OtakuLibraryStore,
-        private val aniListClient: AniListClient
+        private val aniListClient: AniListClient,
+        private val recommendationStore: RecommendationStore? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return OtakuViewModel(cloudStreamManager, router, libraryStore, aniListClient) as T
+            return OtakuViewModel(cloudStreamManager, router, libraryStore, aniListClient, recommendationStore) as T
         }
     }
 }

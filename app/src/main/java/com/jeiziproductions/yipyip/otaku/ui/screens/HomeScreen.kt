@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -24,6 +25,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -83,12 +85,19 @@ fun HomeScreen(
     onOpenGenre: (String) -> Unit,
     onOpenAiringCalendar: () -> Unit,
     onRefreshDiscovery: () -> Unit,
-    onSaveHomeSectionOrder: (List<HomeSectionId>) -> Unit = {}
+    onSaveHomeSectionOrder: (List<HomeSectionId>) -> Unit = {},
+    onOpenRecommendations: (RecommendationsTab) -> Unit = {},
+    onScrollingChanged: (Boolean) -> Unit = {}
 ) {
     val activeSource = state.selectedSource
     val continueWatching = state.continueWatching
     val updatedFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     var showEditHomeSheet by remember { mutableStateOf(false) }
+    val listState = rememberLazyListState()
+
+    LaunchedEffect(listState.isScrollInProgress) {
+        onScrollingChanged(listState.isScrollInProgress)
+    }
 
     PullToRefreshBox(
         isRefreshing = state.isRefreshingDiscovery,
@@ -98,6 +107,7 @@ fun HomeScreen(
             .background(OtakuColors.Background)
     ) {
         LazyColumn(
+            state = listState,
             modifier = Modifier
                 .fillMaxSize()
                 .statusBarsPadding(),
@@ -234,6 +244,73 @@ fun HomeScreen(
                                                         .padding(4.dp)
                                                 )
                                             }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HomeSectionId.FOR_YOU -> {
+                        if (state.recommendationPrefs.personalizedEnabled && state.recommendationFeed.forYou.isNotEmpty()) {
+                            item(key = sectionId.stableId) {
+                                Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
+                                    OtakuSectionHeader(
+                                        title = "For You",
+                                        actionLabel = "See All",
+                                        onAction = { onOpenRecommendations(RecommendationsTab.FOR_YOU) },
+                                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                                    ) {
+                                        items(
+                                            state.recommendationFeed.forYou.take(12),
+                                            key = { "home_fy:${it.media.id}" }
+                                        ) { item ->
+                                            OtakuPosterCard(
+                                                title = item.media.displayTitle,
+                                                posterUrl = item.media.coverImageUrl,
+                                                subtitle = item.media.scoreOutOfTen?.let { "★ ${"%.1f".format(it)}" } ?: item.media.format,
+                                                variant = OtakuPosterVariant.STANDARD,
+                                                onClick = { onOpenAniListAnime(item.media) },
+                                                modifier = Modifier.width(CarouselPosterWidth)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HomeSectionId.BECAUSE_YOU_WATCHED -> {
+                        val firstGroup = state.recommendationFeed.becauseYouWatched.firstOrNull()
+                        if (state.recommendationPrefs.personalizedEnabled && firstGroup != null && firstGroup.items.isNotEmpty()) {
+                            item(key = sectionId.stableId) {
+                                Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
+                                    OtakuSectionHeader(
+                                        title = firstGroup.heading,
+                                        actionLabel = "See All",
+                                        onAction = { onOpenRecommendations(RecommendationsTab.BECAUSE_YOU_WATCHED) },
+                                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                                    ) {
+                                        items(
+                                            firstGroup.items.take(12),
+                                            key = { "home_byw:${it.media.id}" }
+                                        ) { item ->
+                                            OtakuPosterCard(
+                                                title = item.media.displayTitle,
+                                                posterUrl = item.media.coverImageUrl,
+                                                subtitle = item.media.scoreOutOfTen?.let { "★ ${"%.1f".format(it)}" } ?: item.media.format,
+                                                variant = OtakuPosterVariant.STANDARD,
+                                                onClick = { onOpenAniListAnime(item.media) },
+                                                modifier = Modifier.width(CarouselPosterWidth)
+                                            )
                                         }
                                     }
                                 }

@@ -15,6 +15,16 @@ enum class HomeSectionId(
         title = "Continue Watching",
         subtitle = "Resume where you left off"
     ),
+    FOR_YOU(
+        stableId = "for_you",
+        title = "For You",
+        subtitle = "Personalized picks based on your activity"
+    ),
+    BECAUSE_YOU_WATCHED(
+        stableId = "because_you_watched",
+        title = "Because You Watched",
+        subtitle = "Suggestions inspired by your history"
+    ),
     TRENDING(
         stableId = "trending",
         title = "Trending Now",
@@ -39,6 +49,8 @@ enum class HomeSectionId(
     companion object {
         val DEFAULT_ORDER: List<HomeSectionId> = listOf(
             CONTINUE_WATCHING,
+            FOR_YOU,
+            BECAUSE_YOU_WATCHED,
             TRENDING,
             SEASONAL,
             TOP_RATED,
