@@ -132,6 +132,7 @@ fun OnboardingScreen(
                     if (plugin.isDownloaded) {
                         statusOverrides[key] = OnboardingExtensionStatus.LOADING
                         runCatching { onRetryActivatePlugin(key) }
+                            .onSuccess { statusOverrides.remove(key) }
                             .onFailure {
                                 statusOverrides[key] = OnboardingExtensionStatus.FAILED
                                 errorOverrides[key] = it.message ?: "Activation failed"
@@ -139,6 +140,7 @@ fun OnboardingScreen(
                     } else {
                         statusOverrides[key] = OnboardingExtensionStatus.DOWNLOADING
                         runCatching { onInstallAndLoadPlugin(key) }
+                            .onSuccess { statusOverrides.remove(key) }
                             .onFailure {
                                 statusOverrides[key] = OnboardingExtensionStatus.FAILED
                                 errorOverrides[key] = it.message ?: "Install failed"
