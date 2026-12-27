@@ -98,7 +98,9 @@ fun SettingsScreen(
     onSetReminderNotifications: (Boolean) -> Unit = {},
     onSetReminderWatchingDays: (Int) -> Unit = {},
     onSetReminderPlanToWatchDays: (Int) -> Unit = {},
-    onSetReminderFrequencyDays: (Int) -> Unit = {}
+    onSetReminderFrequencyDays: (Int) -> Unit = {},
+    onShowOnboarding: () -> Unit = {},
+    onShowWhatsNew: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = state.playerPrefs
@@ -151,6 +153,8 @@ fun SettingsScreen(
     val showGestures = show(SettingsDestination.HELP_PLAYER_GESTURES)
     val showExtGuide = show(SettingsDestination.HELP_EXTENSION_SETUP)
     val showTrouble = show(SettingsDestination.HELP_TROUBLESHOOTING)
+    val showOnboardingRow = show(SettingsDestination.SHOW_ONBOARDING)
+    val showWhatsNewRow = show(SettingsDestination.WHATS_NEW)
     val showAbout = show(SettingsDestination.ABOUT)
     val showDevDiag = prefs.developerModeEnabled && show(SettingsDestination.DEVELOPER_DIAGNOSTICS)
     val showDevLogs = prefs.developerModeEnabled && show(SettingsDestination.EXTENSION_LOGS)
@@ -183,6 +187,8 @@ fun SettingsScreen(
             SettingsDestination.HELP_PLAYER_GESTURES -> onOpenHelp(HelpTopic.PLAYER_GESTURES)
             SettingsDestination.HELP_EXTENSION_SETUP -> onOpenHelp(HelpTopic.EXTENSION_SETUP)
             SettingsDestination.HELP_TROUBLESHOOTING -> onOpenHelp(HelpTopic.TROUBLESHOOTING)
+            SettingsDestination.SHOW_ONBOARDING -> onShowOnboarding()
+            SettingsDestination.WHATS_NEW -> onShowWhatsNew()
             SettingsDestination.ABOUT -> onOpenAbout()
             SettingsDestination.DEVELOPER_DIAGNOSTICS,
             SettingsDestination.EXTENSION_LOGS,
@@ -574,7 +580,7 @@ fun SettingsScreen(
         }
 
         // 6. HELP & GUIDES
-        if (showGettingStarted || showGestures || showExtGuide || showTrouble) {
+        if (showGettingStarted || showGestures || showExtGuide || showTrouble || showOnboardingRow || showWhatsNewRow) {
             item(key = "sec_help") {
                 SettingsGroup(
                     title = "HELP & GUIDES",
@@ -613,6 +619,24 @@ fun SettingsScreen(
                             title = "Troubleshooting",
                             subtitle = "Common issues and recovery",
                             onClick = { onOpenHelp(HelpTopic.TROUBLESHOOTING) }
+                        )
+                        rendered = true
+                    }
+                    if (showOnboardingRow) {
+                        if (rendered) SettingsSimpleDivider()
+                        SettingsRow(
+                            title = "Show Onboarding",
+                            subtitle = "Reopen welcome and source setup walkthrough",
+                            onClick = onShowOnboarding
+                        )
+                        rendered = true
+                    }
+                    if (showWhatsNewRow) {
+                        if (rendered) SettingsSimpleDivider()
+                        SettingsRow(
+                            title = "What's New",
+                            subtitle = "View v1.1.0 Personalization & Experience highlights",
+                            onClick = onShowWhatsNew
                         )
                     }
                 }

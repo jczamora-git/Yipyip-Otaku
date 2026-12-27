@@ -32,6 +32,8 @@ enum class SettingsDestination {
     HELP_PLAYER_GESTURES,
     HELP_EXTENSION_SETUP,
     HELP_TROUBLESHOOTING,
+    SHOW_ONBOARDING,
+    WHATS_NEW,
     ABOUT,
     DEVELOPER_DIAGNOSTICS,
     EXTENSION_LOGS,
@@ -271,6 +273,22 @@ object SettingsSearchIndex {
             title = "Troubleshooting",
             description = "Common issues and recovery",
             keywords = listOf("help", "guides", "troubleshooting", "fix", "issues", "errors", "recovery")
+        ),
+        SettingsSearchEntry(
+            id = "show_onboarding",
+            destination = SettingsDestination.SHOW_ONBOARDING,
+            section = "HELP & GUIDES",
+            title = "Show Onboarding",
+            description = "Reopen the welcome and source setup walkthrough",
+            keywords = listOf("onboarding", "welcome", "setup", "walkthrough", "intro", "first launch", "sources")
+        ),
+        SettingsSearchEntry(
+            id = "whats_new",
+            destination = SettingsDestination.WHATS_NEW,
+            section = "HELP & GUIDES",
+            title = "What's New",
+            description = "View highlights for the Personalization & Experience Update",
+            keywords = listOf("what's new", "whats new", "changelog", "highlights", "features", "update", "1.1.0")
         ),
         // ABOUT
         SettingsSearchEntry(

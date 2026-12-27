@@ -892,6 +892,14 @@ class OtakuViewModel(
         }
     }
 
+    suspend fun installAndLoadPluginSuspending(pluginKey: String) {
+        cloudStreamManager.installAndLoadPlugin(pluginKey)
+    }
+
+    suspend fun approveAndLoadPluginSuspending(pluginKey: String) {
+        cloudStreamManager.approveAndLoadPlugin(pluginKey)
+    }
+
     fun unloadPlugin(pluginKey: String) {
         viewModelScope.launch {
             cloudStreamManager.unloadPlugin(pluginKey)

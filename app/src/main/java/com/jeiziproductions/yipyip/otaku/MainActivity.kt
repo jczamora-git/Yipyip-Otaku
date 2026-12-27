@@ -31,6 +31,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.jeiziproductions.yipyip.otaku.core.onboarding.OnboardingLogic
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationItem
 import com.jeiziproductions.yipyip.otaku.core.recommendations.SurpriseRecommendationPolicy
 import com.jeiziproductions.yipyip.otaku.core.reminders.WatchlistReminderConstants
@@ -59,6 +60,7 @@ import com.jeiziproductions.yipyip.otaku.ui.screens.HomeScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.LibraryCategory
 import com.jeiziproductions.yipyip.otaku.ui.screens.LibraryCategoryScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.LibraryScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.OnboardingScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.OtakuPlayerScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.SearchScreen
@@ -67,6 +69,7 @@ import com.jeiziproductions.yipyip.otaku.ui.screens.SubtitleSettingsScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.SurpriseRecommendationSheet
 import com.jeiziproductions.yipyip.otaku.ui.screens.UpdateBottomSheet
 import com.jeiziproductions.yipyip.otaku.ui.screens.WatchlistRemindersScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.WhatsNewSheet
 import com.jeiziproductions.yipyip.otaku.ui.screens.YipyipScreen
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuTheme
@@ -126,6 +129,41 @@ fun OtakuAppRoot(
         )
     )
     val state by vm.uiState.collectAsStateWithLifecycle()
+    val onboardingState by app.onboardingStore.state.collectAsStateWithLifecycle()
+
+    // Detect existing v1.0.0 user data synchronously once so established users are never forced into onboarding
+    val hasExistingUserData = remember {
+        app.libraryStore.savedAnime.value.isNotEmpty() ||
+            app.libraryStore.watchHistory.value.isNotEmpty() ||
+            app.libraryStore.episodeProgress.value.isNotEmpty() ||
+            app.libraryStore.searchHistory.value.isNotEmpty() ||
+            app.cloudStreamRepositoryManager.plugins.value.any { it.isDownloaded }
+    }
+
+    LaunchedEffect(hasExistingUserData) {
+        if (hasExistingUserData && !onboardingState.isFinished) {
+            app.onboardingStore.grandfatherExistingUser(BuildConfig.VERSION_NAME)
+        }
+    }
+
+    var reopenedOnboarding by remember { mutableStateOf(false) }
+    var reopenedOnboardingStep by remember { mutableStateOf(0) }
+    var showWhatsNewSheet by remember { mutableStateOf(false) }
+
+    val showOnboarding = reopenedOnboarding ||
+        OnboardingLogic.shouldShowOnLaunch(onboardingState, hasExistingUserData)
+
+    LaunchedEffect(onboardingState.isFinished, onboardingState.lastAcknowledgedVersion, hasExistingUserData) {
+        val established = hasExistingUserData || onboardingState.isFinished
+        if (OnboardingLogic.shouldShowWhatsNewAuto(
+                installedVersionName = BuildConfig.VERSION_NAME,
+                lastAcknowledgedVersion = onboardingState.lastAcknowledgedVersion,
+                isEstablishedUser = established
+            )
+        ) {
+            showWhatsNewSheet = true
+        }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -217,6 +255,8 @@ fun OtakuAppRoot(
         state.selectedTab,
         state.showStreamPicker,
         updateSheetVisible,
+        showOnboarding,
+        showWhatsNewSheet,
         isHomeScrolling,
         state.recommendationFeed.forYou,
         state.recommendationPrefs
@@ -225,6 +265,8 @@ fun OtakuAppRoot(
             state.selectedTab != OtakuTab.HOME ||
             state.showStreamPicker ||
             updateSheetVisible ||
+            showOnboarding ||
+            showWhatsNewSheet ||
             isHomeScrolling ||
             surpriseAttemptedThisSession ||
             activeSurpriseItem != null
@@ -240,13 +282,13 @@ fun OtakuAppRoot(
         val eligible = SurpriseRecommendationPolicy.isEligible(
             surpriseEnabled = state.recommendationPrefs.surpriseEnabled,
             personalizedEnabled = state.recommendationPrefs.personalizedEnabled,
-            isFirstLaunch = false,
+            isFirstLaunch = !onboardingState.isFinished || showOnboarding,
             hasSufficientActivity = state.recommendationFeed.hasSufficientActivity,
             shownThisSession = surpriseAttemptedThisSession,
             lastShownAtMs = state.recommendationPrefs.lastSurpriseShownAtMs,
             nowMs = System.currentTimeMillis(),
             isIdleOnHome = state.selectedTab == OtakuTab.HOME,
-            hasActiveOverlayOrDialog = state.activeOverlay != null || state.showStreamPicker || updateSheetVisible,
+            hasActiveOverlayOrDialog = state.activeOverlay != null || state.showStreamPicker || updateSheetVisible || showOnboarding || showWhatsNewSheet,
             isScrolling = isHomeScrolling,
             randomRoll = roll,
             hasCandidate = true
@@ -256,6 +298,42 @@ fun OtakuAppRoot(
             activeSurpriseItem = candidate
             vm.recordSurpriseRecommendationShown()
         }
+    }
+
+    if (showOnboarding) {
+        OnboardingScreen(
+            currentStep = if (reopenedOnboarding) reopenedOnboardingStep else onboardingState.currentStep,
+            plugins = state.plugins,
+            activeSources = state.animeSources,
+            isBusy = state.isExtensionsBusy,
+            isReopened = reopenedOnboarding,
+            onStepChange = { step ->
+                if (reopenedOnboarding) {
+                    reopenedOnboardingStep = step
+                } else {
+                    app.onboardingStore.setCurrentStep(step)
+                }
+            },
+            onInstallAndLoadPlugin = vm::installAndLoadPluginSuspending,
+            onRetryActivatePlugin = vm::approveAndLoadPluginSuspending,
+            onComplete = {
+                if (reopenedOnboarding) {
+                    reopenedOnboarding = false
+                    reopenedOnboardingStep = 0
+                } else {
+                    app.onboardingStore.markCompleted(BuildConfig.VERSION_NAME)
+                }
+            },
+            onSkip = {
+                if (reopenedOnboarding) {
+                    reopenedOnboarding = false
+                    reopenedOnboardingStep = 0
+                } else {
+                    app.onboardingStore.markSkipped(BuildConfig.VERSION_NAME)
+                }
+            }
+        )
+        return
     }
 
     BackHandler(enabled = state.activeOverlay != null || state.selectedTab != OtakuTab.HOME || state.showStreamPicker) {
@@ -432,8 +510,28 @@ fun OtakuAppRoot(
             onSetReminderNotifications = toggleReminderNotifications,
             onSetReminderWatchingDays = vm::setReminderWatchingThresholdDays,
             onSetReminderPlanToWatchDays = vm::setReminderPlanToWatchThresholdDays,
-            onSetReminderFrequencyDays = vm::setReminderFrequencyDays
+            onSetReminderFrequencyDays = vm::setReminderFrequencyDays,
+            onShowOnboarding = {
+                reopenedOnboardingStep = 0
+                reopenedOnboarding = true
+            },
+            onShowWhatsNew = { showWhatsNewSheet = true }
         )
+        if (showWhatsNewSheet) {
+            WhatsNewSheet(
+                installedVersionName = BuildConfig.VERSION_NAME,
+                onDismiss = {
+                    if (OnboardingLogic.compareSemver(
+                            BuildConfig.VERSION_NAME,
+                            OnboardingLogic.TARGET_HIGHLIGHTS_VERSION
+                        ) >= 0
+                    ) {
+                        app.onboardingStore.acknowledgeWhatsNew(BuildConfig.VERSION_NAME)
+                    }
+                    showWhatsNewSheet = false
+                }
+            )
+        }
         if (updateSheetVisible) {
             UpdateBottomSheet(
                 state = updateState,
@@ -653,6 +751,22 @@ fun OtakuAppRoot(
             onOpenUnknownSourcesSettings = { updateVm.openUnknownSourcesSettings(app) },
             onRecheckPermission = { updateVm.recheckInstallPermissionAndProceed(app) },
             onDismiss = updateVm::dismissSheet
+        )
+    }
+
+    if (showWhatsNewSheet) {
+        WhatsNewSheet(
+            installedVersionName = BuildConfig.VERSION_NAME,
+            onDismiss = {
+                if (OnboardingLogic.compareSemver(
+                        BuildConfig.VERSION_NAME,
+                        OnboardingLogic.TARGET_HIGHLIGHTS_VERSION
+                    ) >= 0
+                ) {
+                    app.onboardingStore.acknowledgeWhatsNew(BuildConfig.VERSION_NAME)
+                }
+                showWhatsNewSheet = false
+            }
         )
     }
 
