@@ -6,13 +6,13 @@
 
 **Watch your way.**
 
-An independent, open-source, local-first anime experience.
+An independent, open-source, local-first Android anime experience built with Kotlin and Jetpack Compose.
 
 Developed by **Jeizi Productions**.
 
 <p>
   <a href="https://github.com/jczamora-git/Yipyip-Otaku/actions/workflows/android-ci.yml"><img src="https://github.com/jczamora-git/Yipyip-Otaku/actions/workflows/android-ci.yml/badge.svg" alt="Android CI" /></a>
-  <a href="https://github.com/jczamora-git/Yipyip-Otaku/releases"><img src="https://img.shields.io/github/v/release/jczamora-git/Yipyip-Otaku?label=release&color=2d2d31" alt="Latest Release" /></a>
+  <a href="https://github.com/jczamora-git/Yipyip-Otaku/releases/latest"><img src="https://img.shields.io/github/v/release/jczamora-git/Yipyip-Otaku?label=stable&color=2d2d31" alt="Latest Stable Release" /></a>
   <a href="https://github.com/jczamora-git/Yipyip-Otaku/releases"><img src="https://img.shields.io/github/downloads/jczamora-git/Yipyip-Otaku/total?color=2d2d31" alt="Downloads" /></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-2d2d31" alt="GPL-3.0 License" /></a>
   <img src="https://img.shields.io/badge/Android-8.0%2B%20(API%2026)-2d2d31?logo=android&logoColor=white" alt="Android 8.0+" />
@@ -24,66 +24,143 @@ Developed by **Jeizi Productions**.
 
 ---
 
+## Release Status
+
+| Track | Version | Status |
+| --- | --- | --- |
+| **Latest Public Stable** | **v1.0.0** | Published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) |
+| **Current Development (`main`)** | **v1.1.0** — *Personalization & Experience Update* | In development (not yet publicly released) |
+
+> **Important:** The features documented below include the **v1.1.0** changes currently implemented on `main`. The [latest release link](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) downloads the currently published stable release (**v1.0.0**), not v1.1.0, until the v1.1.0 release workflow is published. See [CHANGELOG.md](CHANGELOG.md) for details.
+
+---
+
 ## About Yipyip Otaku
 
-**Yipyip Otaku** is an independent Android application built with native Kotlin and Jetpack Compose, designed around a strict AMOLED black monochrome aesthetic.
+**Yipyip Otaku** is an independent Android application designed around a strict AMOLED black monochrome aesthetic and local-first privacy.
 
-- **Local-first by design** — no mandatory account, no cloud sync requirement, no built-in tracking or analytics.
-- **Privacy-respecting** — your library, watch history, subtitle preferences, and player settings stay on your device.
-- **Extensible** — metadata discovery is powered by AniList, while optional streaming playback is powered by user-installed third-party CloudStream-compatible extensions.
+- **Local-first with no mandatory account** — no login, no cloud sync requirement, and no built-in analytics or tracking.
+- **AniList-powered discovery** — rich anime metadata, charts, genres, and airing schedules cached locally.
+- **Optional third-party extensions** — CloudStream-compatible extensions provide streaming sources under explicit user approval. Yipyip Otaku does **not** host, upload, or distribute anime streams.
+- **Native playback & tracking** — AndroidX Media3 playback, automatic episode completion, viewing statistics, personalized local recommendations, and optional smart watchlist reminders.
 
 ---
 
 ## Features
 
 ### Discovery & Catalog
-- **AniList-powered discovery**: Trending Now, Top Rated, Popular Anime, Recently Aired, Seasonal Anime, and See All lists.
-- **Anime search** with live suggestions and local search history.
-- **Genres** filtering and browsing.
-- **Airing Calendar** to track upcoming episode releases.
-- **Rich anime details**: synopsis, metadata, genres, ratings, status, and related recommendations.
+Yipyip Otaku v1.1.0 preserves the existing AniList discovery architecture rather than replacing it:
+- **Home feeds:** Trending Now, Popular Anime, Top Rated, Seasonal Anime, Recently Aired, and See All lists.
+- **Search:** Live AniList suggestions with local search history.
+- **Genres:** Single and multi-genre browsing.
+- **Airing Calendar:** Upcoming episode release schedule for the next 7 days.
+- **Anime details:** Synopsis, metadata, scores, statuses, characters/cast, relations, and AniList recommendations.
 
-### Library & Personal Hub
-- **Yipyip Hub** (`Your Otaku.`): centralized access to My Library, Watch History, Extensions, App Settings, App Updates, Help & Guides, and About.
-- **Local Library**: save anime with watching statuses and favorites.
-- **Continue Watching & Watch History** stored locally on device.
-- **Floating monochrome icon-only navigation dock** (`Home`, `Search`, `Library`, `Yipyip`).
+### Home Customization *(v1.1.0 development)*
+- **Edit Home** button in the top-right header using a horizontal reorder-lines icon.
+- **Drag-and-drop section sorting** with accessibility move up/down controls.
+- **Persistent ordering** backed by stable section IDs that automatically accommodate future sections.
+- **Reset to Default** option inside the Edit Home sheet.
+- Reordering keeps the header, search bar, and all existing discovery sections intact—no sections can be removed.
+- Integrates optional personalized rails (`For You` and `Because You Watched`) alongside existing discovery sections.
 
-### Playback & Subtitles
-- **Native AndroidX Media3 player** (HLS, DASH, and progressive streams).
-- **Compact landscape Playback Settings**: Quality/server grouping, Audio, Subtitles, and Speed tabs.
-- **Customizable Subtitle Appearance**: live preview, vertical position override (including positioned cues), font size, bold/italic style, text colors, background opacity, and edge styles — shared between Settings and the Player.
-- **Subtitle timing adjustment** (`-1s`, `-0.25s`, `+0.25s`, `+1s`, and reset).
-- **Player gestures** for seeking, brightness, volume, and screen lock.
-- **Skip Opening** and **Up Next** / Autoplay Next Episode controls.
+### Library & Watch Progress
+- **Local watchlist** with statuses (`Watching`, `Plan to Watch`, `Completed`, `On Hold`, `Dropped`) and **Favorites**.
+- **Continue Watching** and **Watch History** with playback resume positions stored locally.
+- **Automatic episode completion** *(v1.1.0 development)*: default **90%** threshold with configurable **80%**, **90%**, and **95%** options.
+- **Manual controls:** `Mark Watched` / `Mark Unwatched` overrides per episode without overwriting resume positions or changing user-selected library status.
+- **Status indicators:** `Watched` and `In Progress` badges plus watched episode counts in the episode list.
+- **Canonical episode identity:** deduplicates unique episodes across sub/dub variants and alternate streaming sources when season and episode numbers are reliable.
 
-### Extensions & Updates
-- **CloudStream-compatible extension manager** with repository management, curated Recommended list, Installed/Available views, and explicit trust approval.
-- **Smart source matching** with manual match correction and alternate source switching.
-- **Friendly source error recovery** with troubleshooting guidance.
-- **In-app GitHub Releases update checker**: daily background checks (non-blocking), semantic version comparison, SHA-256 verification when provided, and user-approved installation.
-- **Hidden Developer Mode** (tap version 7 times in About) for runtime diagnostics.
+### Data Dashboard *(v1.1.0 development)*
+Accessible via **Yipyip → Data**:
+- **Viewing statistics:** `Episodes Watched`, `Anime Completed`, `Currently Watching`, and `Total Watch Time`.
+- **Activity panels:** `Last Watched Episode`, `Recently Watched`, `Watching Activity`, and `Watchlist Overview`.
+- **Honest tracking:** watch time reflects only actual tracked playback ticks and never fabricates historic durations for older pre-v1.1.0 sessions.
+- **Permanent destinations:**
+  - `Yipyip → Data → Recommendations`
+  - `Yipyip → Data → Watchlist Reminders`
+  - `Yipyip → Data → Watch History`
+  - `Yipyip → Data → Library / Watchlist`
+
+### Personalized Recommendations *(v1.1.0 development)*
+- **Local-first scoring** based on viewing activity, completed anime, favorites, genres, AniList community recommendations, and explicit feedback—no external AI model and no account required.
+- **Home sections:** `For You` and contextual `Because You Watched <Title>` rails appear when sufficient viewing activity exists.
+- **Dedicated page** (`Yipyip → Data → Recommendations`): permanent `For You`, `Because...`, and `Interested` tabs.
+- **Card feedback actions:** `Interested` (adds to the Interested collection without altering your Library), `Save to Watchlist` (duplicate-safe), and `Not for me` (suppresses the title and stays reversible).
+- **Reversible preferences:** restore hidden `Not for me` titles or clear feedback in **App Settings → Recommendations**.
+- **Surprise Recommendations:** occasional monochrome bottom sheet shown only when idle on Home after a short delay, with a 7-day cooldown, once-per-session limit, and neutral `Maybe Later` dismissal. Can be disabled in Settings without removing the permanent Recommendations page.
+
+### Smart Watchlist Reminders *(v1.1.0 development)*
+Accessible via **Yipyip → Data → Watchlist Reminders**:
+- **Eligibility rules:**
+  - `Watching`: inactive for **30 days** by default (configurable: 14 / 30 / 60 days) with unfinished progress.
+  - `Plan to Watch`: saved for **60 days** by default without starting playback (configurable: 30 / 60 / 90 days).
+  - `Completed` and `Dropped`: always excluded.
+  - `On Hold`: not automatically reminded by default.
+- **Actions:** `Open Anime`, `Continue Watching`, `Snooze` (7 / 30 / 60 days), `Unsnooze`, `Mark On Hold`, and `Don't Remind Me`.
+- **Optional Android notifications:**
+  - Powered by periodic **WorkManager** local checks (no background networking or plugin execution).
+  - **OFF by default** and subject to Android background scheduling.
+  - Requests `POST_NOTIFICATIONS` on Android 13+ only when explicitly enabled.
+  - Enforces a maximum of one notification per week overall with `Open / Continue` and `Remind Later` actions.
+  - Passive reminders in `Data` stay fully functional even if notifications are disabled or denied.
+
+### Extension Management
+- **CloudStream-compatible extension manager** with repository management, Installed/Available views, and explicit trust approval.
+- **Recommended suggestions** resolved dynamically from configured repositories: `RaghavAnime`, `GoTaku`, `AniKotoAnime`, `AniChan`, and `ReAnime`.
+  - Extensions are **not** bundled with Yipyip Otaku; availability depends on your configured third-party repositories.
+- **Clear state distinction:** downloading/installing an extension does not automatically make it an active streaming provider until approved and loaded.
+- **Automatic extension restoration** *(v1.1.0 development)*: previously approved and enabled extensions restore automatically after app restarts while respecting manual unloads and trust settings.
+- **Source matching & recovery:** automatic AniList-to-source matching, manual match correction, alternate source switching, and troubleshooting guidance.
+
+### Onboarding & What's New *(v1.1.0 development)*
+- **Four-step first-launch onboarding:**
+  1. **Welcome to Yipyip Otaku**
+  2. **Make It Yours**
+  3. **Your Anime Sources**
+  4. **You're All Set**
+- Reuses the existing extension manager for recommended source selection, per-extension progress, explicit trust confirmation, `Skip for Now`, partial failure retry, and real installed vs. active counts.
+- **Upgrade-safe:** existing v1.0.0 users with local data are not forced through first-launch onboarding.
+- **Reopenable:** launch the walkthrough anytime via **App Settings → Help & Guides → Show Onboarding** without erasing existing preferences or data.
+- **What's New sheet:** version-gated release highlights shown once after qualifying updates and accessible anytime from App Settings.
+
+### Navigation, Yipyip Hub & Settings
+- **Four floating bottom navigation tabs:** `Home`, `Search`, `Library`, `Yipyip`.
+- **Yipyip Hub** (`Your Otaku.`):
+  - 2×2 tile grid: `Extensions`, `Data`, `Update`, `About`
+  - Full-width card: `App Settings`
+- **Searchable App Settings:** live ranked search across labels, descriptions, sections, and nested keywords covering:
+  - Playback, Subtitles, Extensions, Library & Data, Recommendations, Watchlist Reminders, Updates, Help & Guides, Onboarding, What's New, About, and hidden Developer Options (unlocked by tapping the version pill 7 times in About).
+
+### Player & Subtitles
+- **AndroidX Media3 (`ExoPlayer`)** supporting HLS, DASH, and progressive streams.
+- **Playback gestures:** double-tap seek, horizontal scrubbing, vertical brightness/volume controls, and screen lock.
+- **Server & quality selection:** grouped streams, audio tracks, and playback speed controls.
+- **Subtitle appearance customization:** live preview, vertical position override, font scale, bold/italic, font families, colors, background opacity, and edge styles—shared between Settings and the Player.
+- **Subtitle synchronization:** per-episode/language timing offsets (`-1s`, `-0.25s`, `+0.25s`, `+1s`, Reset).
+- **Skip Opening** and **Up Next / Autoplay Next Episode** controls.
+
+> *Screen casting / TV casting is deferred and not part of v1.1.0.*
 
 ---
 
 ## Screenshots
 
-> Screenshots will be added after the first public v1.0.0 release capture.
->
-> Planned captures: Home · Search · Anime Details · Library · Yipyip Hub · Player & Subtitles
+No verified application screenshots are currently included in this repository. Planned gallery captures: `Home`, `Data`, `Recommendations`, `Yipyip Hub`, `App Settings`, and `Player & Subtitles`.
 
 ---
 
 ## Download
 
-Official releases are published on the [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases) page.
+Official stable APKs are published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest).
 
-1. Open [Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases) and select the latest published stable release.
-2. Download the universal release APK (`Yipyip-Otaku-vX.Y.Z.apk`).
-3. Open the APK on your Android device and approve installation when prompted.
-4. Once installed, you can check for future updates in **Yipyip → App Updates** or **Settings → UPDATE**.
+1. Open the [latest stable release](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) (currently **v1.0.0**).
+2. Download the universal APK (`Yipyip-Otaku-vX.Y.Z.apk`).
+3. Install the APK on your Android device when prompted.
+4. Check for future updates anytime via **Yipyip → Update** or **App Settings → UPDATE**.
 
-> **Note:** Check the Releases page to confirm a stable build has been published before expecting a downloadable APK.
+To try the in-development **v1.1.0** features before the official v1.1.0 release is published, build from `main` using the instructions below.
 
 ---
 
@@ -99,30 +176,6 @@ Official releases are published on the [GitHub Releases](https://github.com/jcza
 | Gradle | 9.9.1 (via included wrapper) |
 | Internet | Required for AniList metadata, update checks, and third-party streams |
 | Extensions | Optional; required only for streaming playback |
-
----
-
-## Getting Started
-
-1. **Install Yipyip Otaku** from a release APK or build from source.
-2. **Browse & Discover** trending, seasonal, top-rated, and upcoming anime from the **Home** tab.
-3. **Search** for titles in the **Search** tab or filter by **Genres** and **Airing Calendar**.
-4. **Add Streaming Sources** via **Yipyip → Extensions**, add a repository, install an extension, approve trust, and load it.
-5. **Save Locally** using the **Library** tab to track your watchlist and resume watching seamlessly.
-
----
-
-## Extensions
-
-Yipyip Otaku does **not** bundle any copyrighted anime streams or third-party streaming content.
-
-Inside **Yipyip → Extensions**:
-- **Available**: extensions discovered in configured repositories that are not yet downloaded.
-- **Downloaded / Installed**: plugin files stored locally on your device, not yet active.
-- **Loaded / Active**: installed plugins that you have explicitly approved and loaded into the runtime.
-- **Recommended**: curated community extension suggestions resolved dynamically from your configured repositories.
-
-Downloading an extension and loading it are intentionally separate steps to preserve explicit user trust approval. Third-party extension repositories and providers operate independently of Yipyip Otaku.
 
 ---
 
@@ -150,15 +203,19 @@ For automated release signing and publishing, see [docs/RELEASING.md](docs/RELEA
 
 ## Architecture
 
-See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full overview.
+See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the complete module breakdown.
 
-- **UI Layer:** Jetpack Compose + Material 3 with a unified monochrome design system (`OtakuTheme`, `OtakuComponents`, `OtakuIcons`, `OtakuModals`).
-- **State Layer:** `OtakuViewModel` with unidirectional `StateFlow` state and stack-based overlay navigation.
-- **Metadata:** `AniListClient` (GraphQL) with local `AniListPersistentCache`.
-- **Extensions & Routing:** `CloudStreamRepositoryManager`, `CloudStreamEngineAdapter`, `SourceMatcher`, `SourceRegistry`, and `SourceRouter`.
-- **Persistence:** `OtakuLibraryStore` (local library, watch history, search history, player & subtitle preferences).
-- **Playback:** AndroidX Media3 (`ExoPlayer`) with HLS/DASH/OkHttp data sources and custom `SubtitleAppearanceHelper` / `SubtitleSyncHelper`.
-- **Updates:** `core.update` (`UpdateRepository`, `UpdatePreferencesStore`, `UpdateViewModel`) using GitHub Releases and `FileProvider`.
+- **UI Layer:** Jetpack Compose + Material 3 with a strict monochrome design system (`OtakuTheme`, `OtakuComponents`, `OtakuIcons`, `OtakuModals`), covering `HomeScreen`, `SearchScreen`, `LibraryScreen`, `YipyipScreen`, `DataDashboardScreen`, `EditHomeSheet`, `RecommendationsScreen`, `SurpriseRecommendationSheet`, `WatchlistRemindersScreen`, `OnboardingScreen`, `WhatsNewSheet`, `SettingsScreen`, `AnimeDetailsScreen`, and `OtakuPlayerScreen`.
+- **State & Navigation:** `OtakuViewModel` with unidirectional `StateFlow` state and stack-based `OtakuOverlay` routing across the 4-tab floating dock.
+- **Metadata & Cache:** `AniListClient` (public GraphQL API) backed by `AniListPersistentCache`.
+- **Extensions & Routing:** `CloudStreamRepositoryManager`, `CloudStreamPersistence`, `CloudStreamEngineAdapter`, `SourceMatcher`, `SourceRegistry`, and `SourceRouter`.
+- **Library, Completion & Home Order:** `OtakuLibraryStore`, `EpisodeCompletionLogic`, `ViewingStats`, and `HomeSectionOrder`.
+- **Settings Search:** `SettingsSearchIndex`.
+- **Recommendations:** `RecommendationEngine`, `RecommendationModels`, and `RecommendationStore`.
+- **Watchlist Reminders:** `WatchlistReminderLogic`, `WatchlistReminderStore`, and `WatchlistReminderWorker` (WorkManager).
+- **Onboarding & What's New:** `OnboardingLogic`, `OnboardingStore`, `OnboardingScreen`, and `WhatsNewSheet`.
+- **Playback:** AndroidX Media3 (`MinimalMedia3Player`, `OtakuPlayerScreen`, `SubtitleAppearanceHelper`, `SubtitleSyncHelper`).
+- **Updates:** `UpdateRepository`, `UpdatePreferencesStore`, and `UpdateViewModel` using GitHub Releases and `FileProvider`.
 
 ---
 
@@ -189,6 +246,6 @@ Yipyip Otaku is an independent open-source project developed by **Jeizi Producti
 ## Credits
 
 - **Developer:** Jeizi Productions (`jczamora-git`)
-- **Open-Source Dependencies:** CloudStream contributors, AndroidX Media3, Jetpack Compose, OkHttp, Coil, Gson, Jackson, jsoup, NiceHttp, Rhino, and Kotlin.
+- **Open-Source Dependencies:** CloudStream contributors, AndroidX Media3, AndroidX WorkManager, Jetpack Compose, OkHttp, Coil, Gson, Jackson, jsoup, NiceHttp, Rhino, and Kotlin.
 - **Metadata Service:** AniList public GraphQL API.
 - **Design Inspiration:** Original Yipyip branding/navigation philosophy, minimalist rounded UI discipline, and structured anime information architecture.

@@ -145,12 +145,36 @@ class WatchlistReminderWorker(
             .addAction(0, "Remind Later", remindLaterPending)
             .build()
 
-        return runCatching {
-            NotificationManagerCompat.from(applicationContext)
-                .notify(WatchlistReminderConstants.NOTIFICATION_ID, notification)
+        val notificationManager = NotificationManagerCompat.from(applicationContext)
+        val hasPermission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                applicationContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+        if (!WatchlistReminderLogic.canDeliverNotification(
+                notificationsEnabled = prefs.notificationsEnabled,
+                hasRuntimePermission = hasPermission,
+                systemNotificationsEnabled = notificationManager.areNotificationsEnabled()
+            )
+        ) {
+            return Result.success()
+        }
+
+        val delivered = try {
+            notificationManager.notify(WatchlistReminderConstants.NOTIFICATION_ID, notification)
+            true
+        } catch (_: SecurityException) {
+            false
+        } catch (_: Throwable) {
+            false
+        }
+        if (delivered) {
             reminderStore.recordNotificationSent(nowMs)
-            Result.success()
-        }.getOrDefault(Result.success())
+        }
+        return Result.success()
     }
 }
 

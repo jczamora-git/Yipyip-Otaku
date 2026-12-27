@@ -214,6 +214,16 @@ object WatchlistReminderLogic {
         return true
     }
 
+    /**
+     * Final runtime delivery gate checked immediately before posting an Android notification.
+     * Prevents posting when app reminders, runtime permission, or system notifications are off.
+     */
+    fun canDeliverNotification(
+        notificationsEnabled: Boolean,
+        hasRuntimePermission: Boolean,
+        systemNotificationsEnabled: Boolean
+    ): Boolean = notificationsEnabled && hasRuntimePermission && systemNotificationsEnabled
+
     fun pickNotificationCandidate(snapshot: WatchlistReminderSnapshot): WatchlistReminderItem? =
         snapshot.activeItems.firstOrNull()
 }

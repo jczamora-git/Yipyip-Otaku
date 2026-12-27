@@ -192,4 +192,36 @@ class Phase4RemindersTest {
         )
         assertEquals(null, snap.inactiveWatching.first().knownTotalEpisodes)
     }
+
+    @Test
+    fun `notification delivery requires preference runtime permission and system enabled`() {
+        assertTrue(
+            WatchlistReminderLogic.canDeliverNotification(
+                notificationsEnabled = true,
+                hasRuntimePermission = true,
+                systemNotificationsEnabled = true
+            )
+        )
+        assertFalse(
+            WatchlistReminderLogic.canDeliverNotification(
+                notificationsEnabled = false,
+                hasRuntimePermission = true,
+                systemNotificationsEnabled = true
+            )
+        )
+        assertFalse(
+            WatchlistReminderLogic.canDeliverNotification(
+                notificationsEnabled = true,
+                hasRuntimePermission = false,
+                systemNotificationsEnabled = true
+            )
+        )
+        assertFalse(
+            WatchlistReminderLogic.canDeliverNotification(
+                notificationsEnabled = true,
+                hasRuntimePermission = true,
+                systemNotificationsEnabled = false
+            )
+        )
+    }
 }
