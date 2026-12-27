@@ -28,10 +28,10 @@ Developed by **Jeizi Productions**.
 
 | Track | Version | Status |
 | --- | --- | --- |
-| **Latest Public Stable** | **v1.1.0** — *Personalization & Experience Update* | Published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) |
-| **Previous Stable** | **v1.0.0** | Available on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases) |
+| **Latest Public Stable** | **v1.0.0** | Published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) |
+| **Upcoming Release** | **v1.1.0** — *Personalization & Experience Update* | Tagged on `main`; release publication in progress on [GitHub Actions](https://github.com/jczamora-git/Yipyip-Otaku/actions/workflows/release.yml) |
 
-> See [CHANGELOG.md](CHANGELOG.md) for the complete release notes for **v1.1.0** and earlier versions.
+> **Note:** A Git tag and a published GitHub Release are separate. Until the **Publish Stable Release** workflow finishes and attaches the signed APK and checksums, the [latest release link](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) points to **v1.0.0**. Features documented below include the **v1.1.0** changes on `main`. See [CHANGELOG.md](CHANGELOG.md) for version notes.
 
 ---
 
@@ -155,8 +155,8 @@ No verified application screenshots are currently included in this repository. P
 
 Official stable APKs are published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest).
 
-1. Open the [latest stable release](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) (**v1.1.0**).
-2. Download the universal APK (`Yipyip-Otaku-v1.1.0.apk`).
+1. Open the [latest published stable release](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) (currently **v1.0.0**; check the Releases page for **v1.1.0** availability).
+2. Download the signed universal APK attached to that release (`Yipyip-Otaku-vX.Y.Z.apk`) and optionally verify it against `SHA256SUMS.txt`.
 3. Install the APK on your Android device when prompted.
 4. Check for future updates anytime via **Yipyip → Update** or **App Settings → UPDATE**.
 
@@ -238,6 +238,26 @@ Yipyip Otaku is licensed under the **GNU General Public License v3.0 (GPL-3.0)**
 ## Disclaimer
 
 Yipyip Otaku is an independent open-source project developed by **Jeizi Productions**. It is **not** affiliated with, endorsed by, or officially partnered with AniList, CloudStream, third-party extension developers, or any anime distributor or streaming service. Yipyip Otaku does not host, upload, or distribute copyrighted media content.
+
+---
+
+## Other Projects by Jeizi Productions
+
+<table>
+  <tr>
+    <td width="76" align="center" valign="middle">
+      <a href="https://github.com/jczamora-git/Yipyip"><img src="https://raw.githubusercontent.com/jczamora-git/Yipyip/main/yipyip-logo.png" alt="Yipyip Logo" width="52" /></a>
+    </td>
+    <td>
+      <strong>Yipyip</strong> · <em>Original Project</em><br />
+      <em>Your videos. Your way.</em><br />
+      An open-source, local-first Android video client focused on YouTube discovery and playback, developed by <strong>Jeizi Productions</strong>.<br />
+      <a href="https://github.com/jczamora-git/Yipyip">Repository</a> · <a href="https://github.com/jczamora-git/Yipyip/releases">Releases</a>
+    </td>
+  </tr>
+</table>
+
+> **Yipyip** is the original YouTube-focused video application. **Yipyip Otaku** is a separate, independent anime-focused application built under the same Jeizi Productions brand with its own repository, architecture, and release cycle.
 
 ---
 
