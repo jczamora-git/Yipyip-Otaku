@@ -19,6 +19,11 @@ import com.jeiziproductions.yipyip.otaku.core.error.SourceErrorCategory
 import com.jeiziproductions.yipyip.otaku.core.error.SourceResult
 import com.jeiziproductions.yipyip.otaku.core.home.HomeSectionId
 import com.jeiziproductions.yipyip.otaku.core.library.AnimePlaybackPreferences
+import com.jeiziproductions.yipyip.otaku.core.library.AutoStatusLogic
+import com.jeiziproductions.yipyip.otaku.core.library.CustomCollection
+import com.jeiziproductions.yipyip.otaku.core.library.CustomCollectionItem
+import com.jeiziproductions.yipyip.otaku.core.library.CustomCollectionLogic
+import com.jeiziproductions.yipyip.otaku.core.library.CustomCollectionStore
 import com.jeiziproductions.yipyip.otaku.core.library.EpisodeProgressEntry
 import com.jeiziproductions.yipyip.otaku.core.library.LibraryStatus
 import com.jeiziproductions.yipyip.otaku.core.library.MatchMethod
@@ -76,6 +81,7 @@ sealed interface OtakuOverlay {
     data object GenresRoute : OtakuOverlay
     data object AiringCalendarRoute : OtakuOverlay
     data object LibraryCategoryRoute : OtakuOverlay
+    data object CollectionDetailsRoute : OtakuOverlay
     data object ExtensionsRoute : OtakuOverlay
     data object SettingsRoute : OtakuOverlay
     data object SubtitleSettingsRoute : OtakuOverlay
@@ -218,11 +224,14 @@ data class OtakuAppState(
     val savedAnime: List<SavedAnimeEntry> = emptyList(),
     val watchHistory: List<WatchHistoryEntry> = emptyList(),
     val selectedLibraryCategory: LibraryCategory = LibraryCategory.WATCHING,
+    val customCollections: List<CustomCollection> = emptyList(),
+    val selectedCollectionId: String? = null,
     val episodeProgress: Map<String, EpisodeProgressEntry> = emptyMap(),
     val playerPrefs: PlayerPreferences = PlayerPreferences(),
     val currentAnimePlaybackPrefs: AnimePlaybackPreferences = AnimePlaybackPreferences(),
     val subtitleOffsets: Map<String, Long> = emptyMap(),
     val homeSectionOrder: List<HomeSectionId> = HomeSectionId.DEFAULT_ORDER,
+    val hiddenHomeSections: Set<HomeSectionId> = emptySet(),
     val recommendationPrefs: RecommendationPreferences = RecommendationPreferences(),
     val interestedRecommendations: Map<Int, RecommendationSnapshot> = emptyMap(),
     val rejectedRecommendations: Map<Int, RecommendationSnapshot> = emptyMap(),
@@ -278,7 +287,8 @@ class OtakuViewModel(
     private val libraryStore: OtakuLibraryStore,
     private val aniListClient: AniListClient,
     private val recommendationStore: RecommendationStore? = null,
-    private val reminderStore: WatchlistReminderStore? = null
+    private val reminderStore: WatchlistReminderStore? = null,
+    private val collectionStore: CustomCollectionStore? = null
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(OtakuAppState(seasonalLabel = aniListClient.currentSeason().label))
@@ -300,6 +310,7 @@ class OtakuViewModel(
     private val _remPrefsFallback = MutableStateFlow(ReminderPreferences())
     private val _remSnoozedFallback = MutableStateFlow<Map<String, Long>>(emptyMap())
     private val _remSuppressedFallback = MutableStateFlow<Set<String>>(emptySet())
+    private val _collectionsFallback = MutableStateFlow<List<CustomCollection>>(emptyList())
 
     private val recInterestedFlow: StateFlow<Map<Int, RecommendationSnapshot>>
         get() = recommendationStore?.interested ?: _recInterestedFallback
@@ -313,6 +324,8 @@ class OtakuViewModel(
         get() = reminderStore?.snoozedUntil ?: _remSnoozedFallback
     private val remSuppressedFlow: StateFlow<Set<String>>
         get() = reminderStore?.suppressedKeys ?: _remSuppressedFallback
+    private val collectionsFlow: StateFlow<List<CustomCollection>>
+        get() = collectionStore?.collections ?: _collectionsFallback
 
     val uiState: StateFlow<OtakuAppState> = combine(
         localState,
@@ -332,9 +345,10 @@ class OtakuViewModel(
                 libraryStore.savedAnime,
                 libraryStore.watchHistory,
                 libraryStore.episodeProgress,
-                libraryStore.homeSectionOrder
-            ) { s, h, ep, order ->
-                HistAndOrder(s, h, ep, order)
+                libraryStore.homeSectionOrder,
+                libraryStore.hiddenHomeSections
+            ) { s, h, ep, order, hidden ->
+                HistAndOrder(s, h, ep, order, hidden)
             },
             libraryStore.searchHistory,
             libraryStore.playerPrefs,
@@ -346,6 +360,7 @@ class OtakuViewModel(
                 histBundle.history,
                 histBundle.episodeProgress,
                 histBundle.homeOrder,
+                histBundle.hiddenHomeSections,
                 searches,
                 prefs,
                 animePrefsMap,
@@ -357,11 +372,20 @@ class OtakuViewModel(
             recRejectedFlow,
             recPrefsFlow,
             knownAniListMedia,
-            combine(remPrefsFlow, remSnoozedFlow, remSuppressedFlow) { rp, rs, rsup ->
-                Triple(rp, rs, rsup)
+            combine(remPrefsFlow, remSnoozedFlow, remSuppressedFlow, collectionsFlow) { rp, rs, rsup, cols ->
+                RemAndCollections(rp, rs, rsup, cols)
             }
-        ) { interested, rejected, recPrefs, knownMedia, remTriple ->
-            RecTuple(interested, rejected, recPrefs, knownMedia, remTriple.first, remTriple.second, remTriple.third)
+        ) { interested, rejected, recPrefs, knownMedia, remBundle ->
+            RecTuple(
+                interested,
+                rejected,
+                recPrefs,
+                knownMedia,
+                remBundle.remPrefs,
+                remBundle.remSnoozed,
+                remBundle.remSuppressed,
+                remBundle.collections
+            )
         }
     ) { local, cs, enginePair, lib, rec ->
         val (repos, plugins, csBusy, restoreState) = cs
@@ -426,18 +450,27 @@ class OtakuViewModel(
             currentAnimePlaybackPrefs = activeAnimePrefs,
             subtitleOffsets = lib.subtitleOffsets,
             homeSectionOrder = lib.homeOrder,
+            hiddenHomeSections = lib.hiddenHomeSections,
             recommendationPrefs = rec.prefs,
             interestedRecommendations = rec.interested,
             rejectedRecommendations = rec.rejected,
             recommendationFeed = recFeed,
             reminderPrefs = rec.remPrefs,
             reminderSnapshot = remSnap,
-            reminderSuppressedCount = rec.remSuppressed.size
+            reminderSuppressedCount = rec.remSuppressed.size,
+            customCollections = rec.collections
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = OtakuAppState()
+    )
+
+    private data class RemAndCollections(
+        val remPrefs: ReminderPreferences,
+        val remSnoozed: Map<String, Long>,
+        val remSuppressed: Set<String>,
+        val collections: List<CustomCollection>
     )
 
     private data class RecTuple(
@@ -447,14 +480,16 @@ class OtakuViewModel(
         val knownMedia: Map<Int, AniListMedia>,
         val remPrefs: ReminderPreferences,
         val remSnoozed: Map<String, Long>,
-        val remSuppressed: Set<String>
+        val remSuppressed: Set<String>,
+        val collections: List<CustomCollection>
     )
 
     private data class HistAndOrder(
         val saved: List<SavedAnimeEntry>,
         val history: List<WatchHistoryEntry>,
         val episodeProgress: Map<String, EpisodeProgressEntry>,
-        val homeOrder: List<HomeSectionId>
+        val homeOrder: List<HomeSectionId>,
+        val hiddenHomeSections: Set<HomeSectionId>
     )
 
     private data class CsTuple(
@@ -469,6 +504,7 @@ class OtakuViewModel(
         val history: List<WatchHistoryEntry>,
         val episodeProgress: Map<String, EpisodeProgressEntry>,
         val homeOrder: List<HomeSectionId>,
+        val hiddenHomeSections: Set<HomeSectionId>,
         val searches: List<String>,
         val prefs: PlayerPreferences,
         val animePrefsMap: Map<String, AnimePlaybackPreferences>,
@@ -792,6 +828,77 @@ class OtakuViewModel(
                 overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.LibraryCategoryRoute } + OtakuOverlay.LibraryCategoryRoute
             )
         }
+    }
+
+    fun openCollection(collectionId: String) {
+        localState.update {
+            it.copy(
+                selectedCollectionId = collectionId,
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.CollectionDetailsRoute } + OtakuOverlay.CollectionDetailsRoute
+            )
+        }
+    }
+
+    fun createCollection(name: String, description: String = ""): CustomCollection? =
+        collectionStore?.createCollection(name, description)
+
+    fun updateCollection(collectionId: String, name: String, description: String) {
+        collectionStore?.updateCollection(collectionId, name, description)
+    }
+
+    fun deleteCollection(collectionId: String) {
+        collectionStore?.deleteCollection(collectionId)
+        localState.update { state ->
+            if (state.selectedCollectionId == collectionId) {
+                state.copy(
+                    selectedCollectionId = null,
+                    overlayStack = state.overlayStack.filterNot { it == OtakuOverlay.CollectionDetailsRoute }
+                )
+            } else {
+                state
+            }
+        }
+    }
+
+    fun removeAnimeFromCollection(collectionId: String, animeKey: String) {
+        collectionStore?.removeAnimeFromCollection(collectionId, animeKey)
+    }
+
+    fun toggleCurrentAnimeInCollection(collectionId: String) {
+        val item = buildCurrentCollectionItem() ?: return
+        collectionStore?.toggleAnimeInCollection(collectionId, item)
+    }
+
+    fun createCollectionAndAddCurrentAnime(name: String, description: String) {
+        val item = buildCurrentCollectionItem() ?: return
+        val created = collectionStore?.createCollection(name, description) ?: return
+        collectionStore?.addAnimeToCollection(created.id, item)
+    }
+
+    private fun buildCurrentCollectionItem(): CustomCollectionItem? {
+        val anime = localState.value.currentAnime ?: return null
+        val details = localState.value.animeDetails
+        val anilistId = details?.anilistId ?: localState.value.currentAniListMedia?.id
+        val sourceName = localState.value.currentSourceName.ifBlank {
+            anime.sourceId.substringAfterLast(':')
+        }
+        val key = CustomCollectionLogic.canonicalItemKey(
+            anilistId = anilistId,
+            sourceId = anime.sourceId,
+            animeId = anime.id
+        )
+        return CustomCollectionItem(
+            animeKey = key,
+            animeId = anime.id,
+            url = anime.url,
+            title = (details?.title ?: anime.title).ifBlank { "Untitled" },
+            thumbnailUrl = details?.thumbnailUrl ?: anime.thumbnailUrl,
+            sourceId = anime.sourceId,
+            sourceName = sourceName,
+            mediaType = details?.mediaType ?: anime.mediaType,
+            anilistId = anilistId,
+            addedAtMs = System.currentTimeMillis()
+        )
     }
 
     fun openDiagnostics() {
@@ -2020,6 +2127,10 @@ class OtakuViewModel(
         libraryStore.saveHomeSectionOrder(order)
     }
 
+    fun saveHomeLayout(order: List<HomeSectionId>, hidden: Set<HomeSectionId>) {
+        libraryStore.saveHomeLayout(order, hidden)
+    }
+
     fun resetHomeSectionOrder() {
         libraryStore.resetHomeSectionOrder()
     }
@@ -2069,6 +2180,29 @@ class OtakuViewModel(
             anime
         }
         libraryStore.toggleSaved(merged, sourceName, anilistId = anilistId)
+    }
+
+    fun setAutoLibraryStatusForCurrentAnime() {
+        val state = localState.value
+        val anime = state.currentAnime ?: return
+        val sourceName = state.currentSourceName.ifBlank { anime.sourceId }
+        val details = state.animeDetails
+        val anilistId = details?.anilistId ?: state.currentAniListMedia?.id
+        val merged = if (details != null) {
+            anime.copy(
+                title = details.title.ifBlank { anime.title },
+                thumbnailUrl = details.thumbnailUrl ?: anime.thumbnailUrl,
+                mediaType = details.mediaType ?: anime.mediaType
+            )
+        } else anime
+        val media = state.currentAniListMedia
+        libraryStore.setAutoLibraryStatus(
+            anime = merged,
+            sourceName = sourceName,
+            anilistId = anilistId,
+            knownTotalEpisodes = media?.episodes?.takeIf { it > 0 },
+            isSeasonFinishedAiring = AutoStatusLogic.isSeasonFinishedAiring(media?.status)
+        )
     }
 
     fun setLibraryStatusForCurrentAnime(status: LibraryStatus) {
@@ -2187,7 +2321,19 @@ class OtakuViewModel(
     }
 
     fun startPlayback(episode: AnimeEpisode, stream: StreamCandidate) {
-        val resumeMs = libraryStore.getResumePositionMs(episode.id)
+        val stateNow = localState.value
+        val anime = stateNow.currentAnime
+        val anilistId = stateNow.animeDetails?.anilistId ?: stateNow.currentAniListMedia?.id
+        val resumeMs = if (anime != null) {
+            libraryStore.getCanonicalResumePositionMs(
+                animeId = anime.id,
+                sourceId = anime.sourceId,
+                episode = episode,
+                anilistId = anilistId
+            )
+        } else {
+            libraryStore.getResumePositionMs(episode.id)
+        }
         localState.update { state ->
             state.copy(
                 showStreamPicker = false,
@@ -2258,13 +2404,20 @@ class OtakuViewModel(
                     )
                     val best = grouped.recommended?.candidate ?: res.data.firstOrNull()
                     if (best != null) {
+                        val anilistId = state.animeDetails?.anilistId ?: state.currentAniListMedia?.id
+                        val resumeMs = libraryStore.getCanonicalResumePositionMs(
+                            animeId = anime.id,
+                            sourceId = anime.sourceId,
+                            episode = target,
+                            anilistId = anilistId
+                        )
                         localState.update {
                             it.copy(
                                 activeEpisode = target,
                                 activeDubFilter = it.activeDubFilter ?: target.dubStatus,
                                 resolvedStreams = res.data,
                                 activeStream = best,
-                                resumePositionMs = libraryStore.getResumePositionMs(target.id),
+                                resumePositionMs = resumeMs,
                                 streamResolutionError = null
                             )
                         }
@@ -2308,17 +2461,36 @@ class OtakuViewModel(
             anilistId = anilistId,
             watchTimeDeltaMs = watchTimeDeltaMs
         )
+        val media = state.currentAniListMedia
+        libraryStore.recalculateAutoStatus(
+            anime = anime,
+            sourceName = sourceName,
+            anilistId = anilistId,
+            knownTotalEpisodes = media?.episodes?.takeIf { it > 0 },
+            isSeasonFinishedAiring = AutoStatusLogic.isSeasonFinishedAiring(media?.status)
+        )
     }
 
     fun setEpisodeWatchedOverride(episode: AnimeEpisode, watched: Boolean) {
         val state = localState.value
         val anime = state.currentAnime ?: return
+        val sourceName = state.currentSourceName.ifBlank {
+            state.animeSources.firstOrNull { it.id == anime.sourceId }?.name ?: anime.sourceId
+        }
         val anilistId = state.animeDetails?.anilistId ?: state.currentAniListMedia?.id
         libraryStore.setEpisodeWatchedOverride(
             anime = anime,
             episode = episode,
             watched = watched,
             anilistId = anilistId
+        )
+        val media = state.currentAniListMedia
+        libraryStore.recalculateAutoStatus(
+            anime = anime,
+            sourceName = sourceName,
+            anilistId = anilistId,
+            knownTotalEpisodes = media?.episodes?.takeIf { it > 0 },
+            isSeasonFinishedAiring = AutoStatusLogic.isSeasonFinishedAiring(media?.status)
         )
     }
 
@@ -2418,7 +2590,8 @@ class OtakuViewModel(
         private val libraryStore: OtakuLibraryStore,
         private val aniListClient: AniListClient,
         private val recommendationStore: RecommendationStore? = null,
-        private val reminderStore: WatchlistReminderStore? = null
+        private val reminderStore: WatchlistReminderStore? = null,
+        private val collectionStore: CustomCollectionStore? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
@@ -2428,7 +2601,8 @@ class OtakuViewModel(
                 libraryStore,
                 aniListClient,
                 recommendationStore,
-                reminderStore
+                reminderStore,
+                collectionStore
             ) as T
         }
     }

@@ -4,6 +4,29 @@ All notable changes to **Yipyip Otaku** (`com.jeiziproductions.yipyip.otaku`) ar
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`vMAJOR.MINOR.PATCH`).
 
+## [1.2.0] - 2026-12-27
+
+**Library & Playback Experience Update**
+
+### Added
+- **Custom Library Collections**: Create personalized anime collections with custom names and optional descriptions, rename and delete collections with confirmation, view derived anime poster artwork and collection covers, and add or remove anime across multiple collections independently from watchlist status.
+- **Unified Add to Library**: Combined `Add to List` and `Add to Collection` into a single `Add to Library` / `Manage Library` action and bottom sheet with separate `WATCHLIST STATUS` and `CUSTOM COLLECTIONS` sections, allowing anime to belong to collections without requiring a watchlist status.
+- **Smart Auto Watch Status**: Added `Auto (Recommended)` mode that automatically sets `Watching` on meaningful playback progress, marks confirmed finished seasons as `Completed` when all unique canonical episodes are watched, recalculates on manual `Mark Watched` / `Mark Unwatched`, respects manual status overrides, and avoids premature `Completed` status for ongoing seasons.
+- **Preferred Anime Version**: Set `Subbed` as the default anime viewing version and added a searchable `Preferred Anime Version` (`Subbed` / `Dubbed`) setting in App Settings while preserving manual Watch page switching and graceful fallback.
+
+### Changed
+- **Centralized Episode Tracking**: Synchronized canonical watched status and safe resume progress across compatible CloudStream providers and Subbed/Dubbed versions, avoided duplicate episode counting, and refreshed Watch page progress indicators reliably.
+- **Home Customization**: Improved Edit Home drag-and-drop reordering, item positioning, animations, and stability while preserving section visibility controls (hide/restore), persisted ordering, and `Reset to Default` confirmation.
+- **Library Organization**: Added `My Collections` to the existing Library screen while preserving all existing categories, watch history, and local library records.
+
+### Fixed
+- Fixed Edit Home drag-and-drop jumping, overlapping cards, gesture conflicts, and inconsistent spacing.
+- Fixed inconsistent episode watched indicators after switching streaming sources.
+- Fixed playback progress inconsistencies between compatible sources and Subbed/Dubbed versions.
+- Improved player orientation restoration when leaving fullscreen playback, keeping portrait restoration on phones and flexible orientation on tablets.
+- Improved player lifecycle handling during navigation and background/foreground transitions.
+- Fixed Android lint `ContextCastToActivity` error in `MainActivity.kt` by using `LocalActivity.current`.
+
 ## [1.1.0] - 2026-12-27
 
 **Personalization & Experience Update**

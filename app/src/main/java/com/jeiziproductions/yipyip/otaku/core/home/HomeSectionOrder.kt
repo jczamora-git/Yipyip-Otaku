@@ -113,4 +113,56 @@ object HomeSectionOrdering {
 
     fun isDefault(order: List<HomeSectionId>): Boolean =
         order == HomeSectionId.DEFAULT_ORDER
+
+    fun isDefaultLayout(order: List<HomeSectionId>, hidden: Set<HomeSectionId>): Boolean =
+        order == HomeSectionId.DEFAULT_ORDER && hidden.isEmpty()
+
+    /**
+     * Normalizes persisted hidden section IDs:
+     * - Ignores unknown/blank/duplicate IDs
+     * - Guarantees at least one valid section remains visible
+     */
+    fun normalizeHidden(
+        rawIds: Collection<String>,
+        defaults: List<HomeSectionId> = HomeSectionId.DEFAULT_ORDER
+    ): Set<HomeSectionId> {
+        val defaultSet = defaults.toSet()
+        val resolved = LinkedHashSet<HomeSectionId>()
+        for (raw in rawIds) {
+            val id = HomeSectionId.fromStableId(raw) ?: continue
+            if (id in defaultSet) resolved.add(id)
+        }
+        // Prevent an empty homepage where every section is hidden.
+        if (resolved.size >= defaultSet.size && defaults.isNotEmpty()) {
+            resolved.remove(defaults.first())
+        }
+        return resolved
+    }
+
+    fun hideSection(
+        currentHidden: Set<HomeSectionId>,
+        section: HomeSectionId,
+        allSections: List<HomeSectionId> = HomeSectionId.DEFAULT_ORDER
+    ): Set<HomeSectionId> {
+        val validAll = allSections.toSet()
+        if (section !in validAll) return currentHidden
+        val visibleCount = validAll.count { it !in currentHidden }
+        if (section !in currentHidden && visibleCount <= 1) {
+            return currentHidden
+        }
+        return currentHidden + section
+    }
+
+    fun showSection(
+        currentHidden: Set<HomeSectionId>,
+        section: HomeSectionId
+    ): Set<HomeSectionId> = currentHidden - section
+
+    fun serializeHidden(hidden: Set<HomeSectionId>): String =
+        hidden.joinToString(",") { it.stableId }
+
+    fun deserializeHidden(raw: String?): Set<HomeSectionId> {
+        if (raw.isNullOrBlank()) return emptySet()
+        return normalizeHidden(raw.split(","))
+    }
 }

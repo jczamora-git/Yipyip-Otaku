@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.jeiziproductions.yipyip.otaku.BuildConfig
 import com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.PlayerPreferences
+import com.jeiziproductions.yipyip.otaku.core.library.PreferredAnimeVersion
 import com.jeiziproductions.yipyip.otaku.core.reminders.ReminderPreferences
 import com.jeiziproductions.yipyip.otaku.core.settings.SettingsDestination
 import com.jeiziproductions.yipyip.otaku.core.settings.SettingsSearchIndex
@@ -109,6 +110,7 @@ fun SettingsScreen(
     var highlightedId by remember { mutableStateOf<String?>(null) }
     var showSpeedPicker by remember { mutableStateOf(false) }
     var showThresholdPicker by remember { mutableStateOf(false) }
+    var showVersionPicker by remember { mutableStateOf(false) }
     var showManageRecsSheet by remember { mutableStateOf(false) }
     var showWatchingDaysPicker by remember { mutableStateOf(false) }
     var showPtwDaysPicker by remember { mutableStateOf(false) }
@@ -130,6 +132,7 @@ fun SettingsScreen(
     val showAutoplay = show(SettingsDestination.AUTOPLAY)
     val showAutoMark = show(SettingsDestination.AUTO_MARK_WATCHED)
     val showThreshold = show(SettingsDestination.COMPLETION_THRESHOLD)
+    val showPreferredVersion = show(SettingsDestination.PREFERRED_ANIME_VERSION)
     val showSubtitles = show(SettingsDestination.SUBTITLE_APPEARANCE)
     val showManageExt = show(SettingsDestination.MANAGE_EXTENSIONS)
     val showRestoreExt = show(SettingsDestination.RESTORE_EXTENSIONS)
@@ -167,6 +170,7 @@ fun SettingsScreen(
         when (dest) {
             SettingsDestination.PLAYBACK_SPEED -> showSpeedPicker = true
             SettingsDestination.COMPLETION_THRESHOLD -> showThresholdPicker = true
+            SettingsDestination.PREFERRED_ANIME_VERSION -> showVersionPicker = true
             SettingsDestination.SUBTITLE_APPEARANCE -> onOpenSubtitleSettings()
             SettingsDestination.MANAGE_EXTENSIONS -> onOpenExtensions()
             SettingsDestination.RESTORE_EXTENSIONS -> {
@@ -253,6 +257,7 @@ fun SettingsScreen(
                         val valueLabel = when (entry.destination) {
                             SettingsDestination.PLAYBACK_SPEED -> "${prefs.defaultSpeed}x"
                             SettingsDestination.COMPLETION_THRESHOLD -> "${prefs.watchedThresholdPercent}%"
+                            SettingsDestination.PREFERRED_ANIME_VERSION -> prefs.preferredAnimeVersion.label
                             SettingsDestination.AUTOPLAY -> if (prefs.autoPlayNext) "On" else "Off"
                             SettingsDestination.AUTO_MARK_WATCHED -> if (prefs.autoMarkWatched) "On" else "Off"
                             SettingsDestination.PERSONALIZED_RECOMMENDATIONS -> if (state.recommendationPrefs.personalizedEnabled) "On" else "Off"
@@ -280,7 +285,7 @@ fun SettingsScreen(
         }
 
         // 1. PLAYBACK
-        if (showSpeed || showAutoplay || showAutoMark || showThreshold) {
+        if (showSpeed || showAutoplay || showAutoMark || showThreshold || showPreferredVersion) {
             item(key = "sec_playback") {
                 SettingsGroup(
                     title = "PLAYBACK",
@@ -330,6 +335,17 @@ fun SettingsScreen(
                             subtitle = "Progress needed to mark watched",
                             trailingValue = "${prefs.watchedThresholdPercent}%",
                             onClick = { showThresholdPicker = true }
+                        )
+                        rendered = true
+                    }
+                    if (showPreferredVersion) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Subtitles,
+                            title = "Preferred Anime Version",
+                            subtitle = "Default to Subbed or Dubbed when available",
+                            trailingValue = prefs.preferredAnimeVersion.label,
+                            onClick = { showVersionPicker = true }
                         )
                     }
                 }
@@ -776,6 +792,50 @@ fun SettingsScreen(
                         onClick = {
                             onUpdatePlayerPrefs(prefs.copy(watchedThresholdPercent = threshold))
                             showThresholdPicker = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // Preferred Anime Version Selector Modal
+    if (showVersionPicker) {
+        OtakuAdaptiveModal(
+            title = "Preferred Anime Version",
+            subtitle = "Default episode version when opening a Watch page",
+            onDismiss = { showVersionPicker = false },
+            footer = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OtakuOutlinedButton(onClick = { showVersionPicker = false }, compact = true) {
+                        Text("Close", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                PreferredAnimeVersion.entries.forEach { version ->
+                    OtakuSelectionRow(
+                        title = if (version == PreferredAnimeVersion.SUBBED) "${version.label} (Default)" else version.label,
+                        subtitle = if (version == PreferredAnimeVersion.SUBBED) {
+                            "Original Japanese audio with subtitles when available"
+                        } else {
+                            "English/dubbed episodes when available"
+                        },
+                        selected = prefs.preferredAnimeVersion == version,
+                        onClick = {
+                            onUpdatePlayerPrefs(prefs.copy(preferredAnimeVersion = version))
+                            showVersionPicker = false
                         }
                     )
                 }

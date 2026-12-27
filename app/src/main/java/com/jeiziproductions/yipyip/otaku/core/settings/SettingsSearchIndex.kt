@@ -10,6 +10,7 @@ enum class SettingsDestination {
     AUTOPLAY,
     AUTO_MARK_WATCHED,
     COMPLETION_THRESHOLD,
+    PREFERRED_ANIME_VERSION,
     SUBTITLE_APPEARANCE,
     MANAGE_EXTENSIONS,
     RESTORE_EXTENSIONS,
@@ -85,6 +86,14 @@ object SettingsSearchIndex {
             title = "Completion Threshold",
             description = "Progress needed to mark watched",
             keywords = listOf("playback", "watched", "threshold", "completion", "percent", "percentage", "80%", "90%", "95%")
+        ),
+        SettingsSearchEntry(
+            id = "preferred_anime_version",
+            destination = SettingsDestination.PREFERRED_ANIME_VERSION,
+            section = "PLAYBACK",
+            title = "Preferred Anime Version",
+            description = "Default to Subbed or Dubbed episodes when available",
+            keywords = listOf("playback", "sub", "subbed", "dub", "dubbed", "version", "language", "default", "anime")
         ),
         // SUBTITLES
         SettingsSearchEntry(

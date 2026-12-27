@@ -118,6 +118,7 @@ import com.jeiziproductions.yipyip.otaku.ui.components.formatDurationMs
 import com.jeiziproductions.yipyip.otaku.ui.player.OtakuAudioTrackOption
 import com.jeiziproductions.yipyip.otaku.ui.player.OtakuCinematicSeekBar
 import com.jeiziproductions.yipyip.otaku.ui.player.OtakuGestureMode
+import com.jeiziproductions.yipyip.otaku.ui.player.OtakuOrientationPolicy
 import com.jeiziproductions.yipyip.otaku.ui.player.OtakuPlaybackSettingsOverlay
 import com.jeiziproductions.yipyip.otaku.ui.player.OtakuPlayerHardwareControls
 import com.jeiziproductions.yipyip.otaku.ui.player.OtakuPreciseSeekOverlay
@@ -243,36 +244,18 @@ fun OtakuPlayerScreen(
         activity?.window?.attributes?.screenBrightness
     }
 
-    // Keep screen awake, manage immersive system bars in landscape, restore on exit
+    // Keep screen awake during playback; always restore normal app orientation & bars on exit/disposal.
     DisposableEffect(activity) {
-        val originalOrientation = activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         onDispose {
             OtakuPlayerHardwareControls.restoreWindowBrightness(activity, originalBrightness)
             activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            activity?.requestedOrientation = originalOrientation
-            activity?.window?.let { win ->
-                val controller = WindowCompat.getInsetsController(win, win.decorView)
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            }
+            OtakuOrientationPolicy.restoreNormalAppOrientation(activity)
         }
     }
 
     LaunchedEffect(isLandscape, activity) {
-        activity?.requestedOrientation = if (isLandscape) {
-            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        } else {
-            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
-        }
-        activity?.window?.let { win ->
-            val controller = WindowCompat.getInsetsController(win, win.decorView)
-            controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            if (isLandscape) {
-                controller.hide(WindowInsetsCompat.Type.systemBars())
-            } else {
-                controller.show(WindowInsetsCompat.Type.systemBars())
-            }
-        }
+        OtakuOrientationPolicy.applyPlayerOrientation(activity, landscape = isLandscape)
     }
 
     val exoPlayer = remember(stream.url, stream.headers, validSubtitles) {

@@ -43,7 +43,7 @@ data class WhatsNewHighlight(
 
 object OnboardingLogic {
     const val TOTAL_STEPS = 4
-    const val TARGET_HIGHLIGHTS_VERSION = "1.1.0"
+    const val TARGET_HIGHLIGHTS_VERSION = "1.2.0"
 
     val CURATED_EXTENSIONS: List<CuratedExtensionSpec> = listOf(
         CuratedExtensionSpec("RaghavAnime", listOf("raghavanime")),
@@ -51,6 +51,16 @@ object OnboardingLogic {
         CuratedExtensionSpec("AniKotoAnime", listOf("anikotoanime", "anikoto")),
         CuratedExtensionSpec("AniChan", listOf("anichan")),
         CuratedExtensionSpec("ReAnime", listOf("reanime"))
+    )
+
+    val V1_2_0_HIGHLIGHTS: List<WhatsNewHighlight> = listOf(
+        WhatsNewHighlight("Custom library collections", "Create, rename, and organize anime into Spotify-style collections with poster cover artwork."),
+        WhatsNewHighlight("Unified Add to Library", "Manage watchlist status and custom collections together in one bottom sheet."),
+        WhatsNewHighlight("Smart Auto Watch Status", "Automatically sets Watching on progress and Completed when a finished season is fully watched."),
+        WhatsNewHighlight("Centralized episode tracking", "Watched states and safe resume progress sync across compatible sources and Subbed/Dubbed versions."),
+        WhatsNewHighlight("Preferred Anime Version", "Subbed is now the default, with a global Subbed/Dubbed option in App Settings."),
+        WhatsNewHighlight("Improved Edit Home", "Smoother drag-and-drop sorting, swipe-to-hide sections, restore controls, and Reset confirmation."),
+        WhatsNewHighlight("Orientation & lifecycle fixes", "Reliably restores phone portrait and tablet-compatible orientation when leaving fullscreen playback.")
     )
 
     val V1_1_0_HIGHLIGHTS: List<WhatsNewHighlight> = listOf(

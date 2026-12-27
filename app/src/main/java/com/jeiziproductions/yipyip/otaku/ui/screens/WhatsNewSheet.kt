@@ -38,7 +38,7 @@ fun WhatsNewSheet(
 
     OtakuAdaptiveModal(
         title = if (isPreview) "What's Coming in v${OnboardingLogic.TARGET_HIGHLIGHTS_VERSION}" else "What's New in v$installedVersionName",
-        subtitle = "Personalization & Experience Update",
+        subtitle = "Library & Playback Experience Update",
         onDismiss = onDismiss,
         footer = {
             Row(
@@ -63,7 +63,7 @@ fun WhatsNewSheet(
                 .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space8),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            OnboardingLogic.V1_1_0_HIGHLIGHTS.forEach { item ->
+            OnboardingLogic.V1_2_0_HIGHLIGHTS.forEach { item ->
                 Surface(
                     color = OtakuColors.SurfaceElevated,
                     shape = RoundedCornerShape(OtakuMetrics.CardRadius),

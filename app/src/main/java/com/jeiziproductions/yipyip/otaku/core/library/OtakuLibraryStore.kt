@@ -62,6 +62,7 @@ data class SavedAnimeEntry(
     val mediaType: String? = null,
     val addedAtMs: Long,
     val status: LibraryStatus? = LibraryStatus.PLAN_TO_WATCH,
+    val statusMode: WatchlistStatusMode = WatchlistStatusMode.MANUAL,
     val isFavorite: Boolean = false,
     val anilistId: Int? = null
 ) {
@@ -192,7 +193,8 @@ data class PlayerPreferences(
     val subtitleAppearance: SubtitleAppearancePrefs = SubtitleAppearancePrefs(),
     val developerModeEnabled: Boolean = false,
     val autoMarkWatched: Boolean = true,
-    val watchedThresholdPercent: Int = EpisodeCompletionLogic.DEFAULT_THRESHOLD_PERCENT
+    val watchedThresholdPercent: Int = EpisodeCompletionLogic.DEFAULT_THRESHOLD_PERCENT,
+    val preferredAnimeVersion: PreferredAnimeVersion = PreferredAnimeVersion.SUBBED
 )
 
 data class AnimePlaybackPreferences(
@@ -243,20 +245,45 @@ class OtakuLibraryStore(context: Context) {
     private val _homeSectionOrder = MutableStateFlow(loadHomeSectionOrder())
     val homeSectionOrder: StateFlow<List<HomeSectionId>> = _homeSectionOrder.asStateFlow()
 
+    private val _hiddenHomeSections = MutableStateFlow(loadHiddenHomeSections())
+    val hiddenHomeSections: StateFlow<Set<HomeSectionId>> = _hiddenHomeSections.asStateFlow()
+
+    private val _autoOptOutKeys = MutableStateFlow(loadAutoOptOutKeys())
+
     fun saveHomeSectionOrder(order: List<HomeSectionId>) {
         val normalized = HomeSectionOrdering.normalize(order.map { it.stableId })
         _homeSectionOrder.value = normalized
         prefs.edit().putString(KEY_HOME_SECTION_ORDER, HomeSectionOrdering.serialize(normalized)).apply()
     }
 
+    fun saveHomeLayout(order: List<HomeSectionId>, hidden: Set<HomeSectionId>) {
+        val normalizedOrder = HomeSectionOrdering.normalize(order.map { it.stableId })
+        val normalizedHidden = HomeSectionOrdering.normalizeHidden(hidden.map { it.stableId })
+        _homeSectionOrder.value = normalizedOrder
+        _hiddenHomeSections.value = normalizedHidden
+        prefs.edit()
+            .putString(KEY_HOME_SECTION_ORDER, HomeSectionOrdering.serialize(normalizedOrder))
+            .putString(KEY_HIDDEN_HOME_SECTIONS, HomeSectionOrdering.serializeHidden(normalizedHidden))
+            .apply()
+    }
+
     fun resetHomeSectionOrder() {
         _homeSectionOrder.value = HomeSectionId.DEFAULT_ORDER
-        prefs.edit().remove(KEY_HOME_SECTION_ORDER).apply()
+        _hiddenHomeSections.value = emptySet()
+        prefs.edit()
+            .remove(KEY_HOME_SECTION_ORDER)
+            .remove(KEY_HIDDEN_HOME_SECTIONS)
+            .apply()
     }
 
     private fun loadHomeSectionOrder(): List<HomeSectionId> {
         val raw = prefs.getString(KEY_HOME_SECTION_ORDER, null)
         return HomeSectionOrdering.deserialize(raw)
+    }
+
+    private fun loadHiddenHomeSections(): Set<HomeSectionId> {
+        val raw = prefs.getString(KEY_HIDDEN_HOME_SECTIONS, null)
+        return HomeSectionOrdering.deserializeHidden(raw)
     }
 
     fun getCachedAniListId(animeId: String): Int? = _anilistMappings.value[animeId]
@@ -311,15 +338,168 @@ class OtakuLibraryStore(context: Context) {
         persistAniListProviderLinks(next)
     }
 
-    /** Clears list status without touching Favorites or watch history. */
+    /** Clears list status without touching Favorites, watch history, or Custom Collections.
+     * Records an opt-out so Auto mode will not immediately re-add this anime. */
     fun clearLibraryStatus(animeId: String, anilistId: Int? = null) {
         val current = _savedAnime.value
         val existing = current.firstOrNull { it.id == animeId || (anilistId != null && it.anilistId == anilistId) }
-            ?: return
-        val updated = if (existing.isFavorite) {
-            current.map { if (it.id == existing.id) it.copy(status = null) else it }
+        if (existing != null) {
+            val key = EpisodeCompletionLogic.canonicalAnimeKey(existing.anilistId ?: anilistId, existing.sourceId, existing.id)
+            addAutoOptOutKey(key)
+            val updated = if (existing.isFavorite) {
+                current.map { if (it.id == existing.id) it.copy(status = null, statusMode = WatchlistStatusMode.MANUAL) else it }
+            } else {
+                current.filterNot { it.id == existing.id }
+            }
+            _savedAnime.value = updated
+            persistSavedAnime(updated)
+        } else if (anilistId != null && anilistId > 0) {
+            addAutoOptOutKey("anilist:$anilistId")
+        }
+    }
+
+    /**
+     * Switches an anime to Smart Auto Watchlist Status and immediately recalculates
+     * its effective status from existing local episode progress.
+     */
+    fun setAutoLibraryStatus(
+        anime: AnimeSummary,
+        sourceName: String,
+        anilistId: Int? = null,
+        knownTotalEpisodes: Int? = null,
+        isSeasonFinishedAiring: Boolean = false
+    ): LibraryStatus {
+        val resolvedAniListId = anilistId?.takeIf { it > 0 } ?: getCachedAniListId(anime.id)
+        val animeKey = EpisodeCompletionLogic.canonicalAnimeKey(resolvedAniListId, anime.sourceId, anime.id)
+        removeAutoOptOutKey(animeKey)
+
+        val entries = _episodeProgress.value.values
+        val watchedCount = AutoStatusLogic.countUniqueWatchedEpisodes(
+            animeKey = animeKey,
+            progressEntries = entries,
+            resolveAniListId = ::getCachedAniListId,
+            onlyNumberedEpisodes = knownTotalEpisodes != null && knownTotalEpisodes > 0
+        )
+        val hasProgress = AutoStatusLogic.hasAnyMeaningfulProgressForAnime(
+            animeKey = animeKey,
+            progressEntries = entries,
+            resolveAniListId = ::getCachedAniListId
+        )
+        val calculated = AutoStatusLogic.calculateAutoStatus(
+            hasMeaningfulProgress = hasProgress,
+            uniqueSeasonEpisodesWatched = watchedCount,
+            knownTotalEpisodes = knownTotalEpisodes,
+            isSeasonFinishedAiring = isSeasonFinishedAiring
+        )
+
+        val current = _savedAnime.value
+        val existing = current.firstOrNull {
+            it.id == anime.id || (resolvedAniListId != null && it.anilistId == resolvedAniListId)
+        }
+        val updated = if (existing != null) {
+            val replacement = existing.copy(
+                title = anime.title.ifBlank { existing.title },
+                thumbnailUrl = anime.thumbnailUrl ?: existing.thumbnailUrl,
+                status = calculated,
+                statusMode = WatchlistStatusMode.AUTO,
+                anilistId = resolvedAniListId ?: existing.anilistId
+            )
+            current.map { if (it.id == existing.id) replacement else it }
         } else {
-            current.filterNot { it.id == existing.id }
+            listOf(
+                SavedAnimeEntry(
+                    id = anime.id,
+                    url = anime.url,
+                    title = anime.title,
+                    thumbnailUrl = anime.thumbnailUrl,
+                    sourceId = anime.sourceId,
+                    sourceName = sourceName,
+                    mediaType = anime.mediaType,
+                    addedAtMs = System.currentTimeMillis(),
+                    status = calculated,
+                    statusMode = WatchlistStatusMode.AUTO,
+                    isFavorite = false,
+                    anilistId = resolvedAniListId
+                )
+            ) + current
+        }
+        _savedAnime.value = updated
+        persistSavedAnime(updated)
+        return calculated
+    }
+
+    /**
+     * Recalculates watchlist status after playback progress or manual episode watched/unwatched.
+     * - Respects explicit manual overrides (never changes MANUAL entries).
+     * - Respects explicit "Not in List" removals (never re-adds opted-out entries).
+     * - Auto-adds newly watched anime in AUTO mode once meaningful progress is saved.
+     */
+    fun recalculateAutoStatus(
+        anime: AnimeSummary,
+        sourceName: String,
+        anilistId: Int? = null,
+        knownTotalEpisodes: Int? = null,
+        isSeasonFinishedAiring: Boolean = false
+    ) {
+        val resolvedAniListId = anilistId?.takeIf { it > 0 } ?: getCachedAniListId(anime.id)
+        val animeKey = EpisodeCompletionLogic.canonicalAnimeKey(resolvedAniListId, anime.sourceId, anime.id)
+        if (animeKey in _autoOptOutKeys.value) return
+
+        val existing = _savedAnime.value.firstOrNull {
+            it.id == anime.id || (resolvedAniListId != null && it.anilistId == resolvedAniListId)
+        }
+        // Never override an explicitly selected manual status.
+        if (existing != null && existing.statusMode == WatchlistStatusMode.MANUAL) return
+
+        val entries = _episodeProgress.value.values
+        val hasProgress = AutoStatusLogic.hasAnyMeaningfulProgressForAnime(
+            animeKey = animeKey,
+            progressEntries = entries,
+            resolveAniListId = ::getCachedAniListId
+        )
+        if (existing == null && !hasProgress) return
+
+        val watchedCount = AutoStatusLogic.countUniqueWatchedEpisodes(
+            animeKey = animeKey,
+            progressEntries = entries,
+            resolveAniListId = ::getCachedAniListId,
+            onlyNumberedEpisodes = knownTotalEpisodes != null && knownTotalEpisodes > 0
+        )
+        val calculated = AutoStatusLogic.calculateAutoStatus(
+            hasMeaningfulProgress = hasProgress,
+            uniqueSeasonEpisodesWatched = watchedCount,
+            knownTotalEpisodes = knownTotalEpisodes,
+            isSeasonFinishedAiring = isSeasonFinishedAiring
+        )
+
+        val current = _savedAnime.value
+        val updated = if (existing != null) {
+            if (existing.status == calculated && existing.statusMode == WatchlistStatusMode.AUTO) return
+            val replacement = existing.copy(
+                title = anime.title.ifBlank { existing.title },
+                thumbnailUrl = anime.thumbnailUrl ?: existing.thumbnailUrl,
+                status = calculated,
+                statusMode = WatchlistStatusMode.AUTO,
+                anilistId = resolvedAniListId ?: existing.anilistId
+            )
+            current.map { if (it.id == existing.id) replacement else it }
+        } else {
+            listOf(
+                SavedAnimeEntry(
+                    id = anime.id,
+                    url = anime.url,
+                    title = anime.title,
+                    thumbnailUrl = anime.thumbnailUrl,
+                    sourceId = anime.sourceId,
+                    sourceName = sourceName,
+                    mediaType = anime.mediaType,
+                    addedAtMs = System.currentTimeMillis(),
+                    status = calculated,
+                    statusMode = WatchlistStatusMode.AUTO,
+                    isFavorite = false,
+                    anilistId = resolvedAniListId
+                )
+            ) + current
         }
         _savedAnime.value = updated
         persistSavedAnime(updated)
@@ -401,14 +581,18 @@ class OtakuLibraryStore(context: Context) {
         status: LibraryStatus,
         anilistId: Int? = null
     ) {
+        val resolvedAniListId = anilistId?.takeIf { it > 0 } ?: getCachedAniListId(anime.id)
+        val animeKey = EpisodeCompletionLogic.canonicalAnimeKey(resolvedAniListId, anime.sourceId, anime.id)
+        removeAutoOptOutKey(animeKey)
         val current = _savedAnime.value
-        val existing = current.firstOrNull { it.id == anime.id || (anilistId != null && it.anilistId == anilistId) }
+        val existing = current.firstOrNull { it.id == anime.id || (resolvedAniListId != null && it.anilistId == resolvedAniListId) }
         val updated = if (existing != null) {
             val replacement = existing.copy(
                 title = anime.title.ifBlank { existing.title },
                 thumbnailUrl = anime.thumbnailUrl ?: existing.thumbnailUrl,
                 status = status,
-                anilistId = anilistId ?: existing.anilistId
+                statusMode = WatchlistStatusMode.MANUAL,
+                anilistId = resolvedAniListId ?: existing.anilistId
             )
             current.map { if (it.id == existing.id) replacement else it }
         } else {
@@ -423,8 +607,9 @@ class OtakuLibraryStore(context: Context) {
                     mediaType = anime.mediaType,
                     addedAtMs = System.currentTimeMillis(),
                     status = status,
+                    statusMode = WatchlistStatusMode.MANUAL,
                     isFavorite = false,
-                    anilistId = anilistId
+                    anilistId = resolvedAniListId
                 )
             ) + current
         }
@@ -487,6 +672,32 @@ class OtakuLibraryStore(context: Context) {
         }
         val entry = _watchHistory.value.firstOrNull { it.episodeId == episodeId } ?: return 0L
         return if (entry.isCompleted) 0L else entry.positionMs.coerceAtLeast(0L)
+    }
+
+    /**
+     * Resolves resume position using canonical AniList + season + episode identity so
+     * switching CloudStream providers or Subbed/Dubbed preserves progress safely.
+     */
+    fun getCanonicalResumePositionMs(
+        animeId: String,
+        sourceId: String,
+        episode: AnimeEpisode,
+        anilistId: Int? = null
+    ): Long {
+        val resolvedAid = anilistId?.takeIf { it > 0 } ?: getCachedAniListId(animeId)
+        val animeKey = EpisodeCompletionLogic.canonicalAnimeKey(resolvedAid, sourceId, animeId)
+        val canonical = EpisodeCompletionLogic.resolveCanonicalProgress(
+            episodeId = episode.id,
+            animeKey = animeKey,
+            season = episode.season,
+            episodeNumber = episode.episodeNumber,
+            progressMap = _episodeProgress.value,
+            resolveAniListId = ::getCachedAniListId
+        )
+        if (canonical != null) {
+            return EpisodeCompletionLogic.resolveSafeResumePositionMs(canonical)
+        }
+        return getResumePositionMs(episode.id)
     }
 
     fun recordProgress(
@@ -609,6 +820,38 @@ class OtakuLibraryStore(context: Context) {
         )
         val nextEpMap = _episodeProgress.value.toMutableMap()
         nextEpMap[episode.id] = updated
+
+        // Synchronize manual override across any existing cached entries sharing the same
+        // canonical episode identity (other providers / sub / dub variants).
+        if (episode.episodeNumber != null && episode.episodeNumber > 0f) {
+            val targetAnimeKey = EpisodeCompletionLogic.canonicalAnimeKey(resolvedAniListId, anime.sourceId, anime.id)
+            val targetEpKey = EpisodeCompletionLogic.canonicalEpisodeKey(
+                animeKey = targetAnimeKey,
+                season = episode.season ?: existing?.season,
+                episodeNumber = episode.episodeNumber,
+                episodeId = episode.id
+            )
+            for ((otherId, other) in _episodeProgress.value) {
+                if (otherId == episode.id) continue
+                val otherAid = other.anilistId ?: getCachedAniListId(other.animeId)
+                val otherAnimeKey = EpisodeCompletionLogic.canonicalAnimeKey(otherAid, other.sourceId, other.animeId)
+                if (otherAnimeKey != targetAnimeKey) continue
+                val otherEpKey = EpisodeCompletionLogic.canonicalEpisodeKey(
+                    animeKey = otherAnimeKey,
+                    season = other.season,
+                    episodeNumber = other.episodeNumber,
+                    episodeId = other.episodeId
+                )
+                if (otherEpKey == targetEpKey) {
+                    nextEpMap[otherId] = other.copy(
+                        isWatched = watched,
+                        manualOverride = watched,
+                        watchedAtMs = if (watched) (other.watchedAtMs ?: now) else null,
+                        updatedAtMs = now
+                    )
+                }
+            }
+        }
         _episodeProgress.value = nextEpMap
         persistEpisodeProgress(nextEpMap)
     }
@@ -778,6 +1021,7 @@ class OtakuLibraryStore(context: Context) {
             put("developerModeEnabled", updated.developerModeEnabled)
             put("autoMarkWatched", updated.autoMarkWatched)
             put("watchedThresholdPercent", EpisodeCompletionLogic.normalizeThresholdPercent(updated.watchedThresholdPercent))
+            put("preferredAnimeVersion", updated.preferredAnimeVersion.name)
         }
         prefs.edit().putString(KEY_PLAYER_PREFS, obj.toString()).apply()
     }
@@ -817,6 +1061,9 @@ class OtakuLibraryStore(context: Context) {
                             } else {
                                 LibraryStatus.fromNameOrDefault(o.optString("status").takeIf { it.isNotBlank() && it != "null" })
                             },
+                            statusMode = WatchlistStatusMode.fromNameOrDefault(
+                                if (o.has("statusMode")) o.optString("statusMode") else null
+                            ),
                             isFavorite = o.optBoolean("isFavorite", false),
                             anilistId = if (o.has("anilistId") && !o.isNull("anilistId")) o.optInt("anilistId") else null
                         )
@@ -840,6 +1087,7 @@ class OtakuLibraryStore(context: Context) {
                     e.mediaType?.let { put("mediaType", it) }
                     put("addedAtMs", e.addedAtMs)
                     if (e.status != null) put("status", e.status.name) else put("status", JSONObject.NULL)
+                    put("statusMode", e.statusMode.name)
                     put("isFavorite", e.isFavorite)
                     e.anilistId?.let { put("anilistId", it) }
                 }
@@ -1028,6 +1276,9 @@ class OtakuLibraryStore(context: Context) {
                 autoMarkWatched = o.optBoolean("autoMarkWatched", true),
                 watchedThresholdPercent = EpisodeCompletionLogic.normalizeThresholdPercent(
                     o.optInt("watchedThresholdPercent", EpisodeCompletionLogic.DEFAULT_THRESHOLD_PERCENT)
+                ),
+                preferredAnimeVersion = PreferredAnimeVersion.fromNameOrDefault(
+                    if (o.has("preferredAnimeVersion")) o.optString("preferredAnimeVersion") else null
                 )
             )
         }.getOrDefault(PlayerPreferences())
@@ -1190,6 +1441,39 @@ class OtakuLibraryStore(context: Context) {
         prefs.edit().putString(KEY_ANILIST_LINKS, root.toString()).apply()
     }
 
+    private fun addAutoOptOutKey(key: String) {
+        if (key.isBlank()) return
+        val next = _autoOptOutKeys.value + key
+        _autoOptOutKeys.value = next
+        persistAutoOptOutKeys(next)
+    }
+
+    private fun removeAutoOptOutKey(key: String) {
+        if (key.isBlank() || key !in _autoOptOutKeys.value) return
+        val next = _autoOptOutKeys.value - key
+        _autoOptOutKeys.value = next
+        persistAutoOptOutKeys(next)
+    }
+
+    private fun loadAutoOptOutKeys(): Set<String> {
+        val raw = prefs.getString(KEY_AUTO_OPT_OUT_KEYS, null) ?: return emptySet()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val k = arr.optString(i).trim()
+                    if (k.isNotEmpty()) add(k)
+                }
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    private fun persistAutoOptOutKeys(keys: Set<String>) {
+        val arr = JSONArray()
+        keys.forEach { arr.put(it) }
+        prefs.edit().putString(KEY_AUTO_OPT_OUT_KEYS, arr.toString()).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "yipyip_otaku_library_prefs"
         private const val KEY_SAVED = "saved_anime"
@@ -1202,6 +1486,8 @@ class OtakuLibraryStore(context: Context) {
         private const val KEY_ANILIST_LINKS = "anilist_provider_links"
         private const val KEY_SUB_OFFSETS = "subtitle_offsets"
         private const val KEY_HOME_SECTION_ORDER = "home_section_order"
+        private const val KEY_HIDDEN_HOME_SECTIONS = "hidden_home_sections"
+        private const val KEY_AUTO_OPT_OUT_KEYS = "auto_status_opt_out_keys"
         private const val MAX_HISTORY = 100
         private const val MAX_EPISODE_PROGRESS = 500
         private const val MAX_SEARCH_HISTORY = 12

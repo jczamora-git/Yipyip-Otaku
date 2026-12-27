@@ -153,4 +153,48 @@ class Phase2InterfaceAndDataTest {
         assertEquals("2h", formatWatchTime(120 * 60_000L))
         assertEquals("1h 25m", formatWatchTime(85 * 60_000L))
     }
+
+    @Test
+    fun `home hidden sections persist round trip and ignore invalid or duplicate ids`() {
+        assertEquals(emptySet<HomeSectionId>(), HomeSectionOrdering.deserializeHidden(null))
+        assertEquals(emptySet<HomeSectionId>(), HomeSectionOrdering.deserializeHidden(""))
+
+        val hidden = setOf(HomeSectionId.EXPLORE, HomeSectionId.FOR_YOU)
+        val raw = HomeSectionOrdering.serializeHidden(hidden)
+        assertEquals(hidden, HomeSectionOrdering.deserializeHidden(raw))
+
+        val noisy = HomeSectionOrdering.normalizeHidden(
+            listOf("explore", "invalid_id", "explore", "  ", "seasonal")
+        )
+        assertEquals(setOf(HomeSectionId.EXPLORE, HomeSectionId.SEASONAL), noisy)
+    }
+
+    @Test
+    fun `hiding and restoring sections preserves at least one visible section`() {
+        var hidden = emptySet<HomeSectionId>()
+        hidden = HomeSectionOrdering.hideSection(hidden, HomeSectionId.EXPLORE)
+        assertTrue(HomeSectionId.EXPLORE in hidden)
+        assertFalse(HomeSectionOrdering.isDefaultLayout(HomeSectionId.DEFAULT_ORDER, hidden))
+
+        // Attempting to hide every section leaves one visible.
+        for (section in HomeSectionId.DEFAULT_ORDER) {
+            hidden = HomeSectionOrdering.hideSection(hidden, section)
+        }
+        assertEquals(HomeSectionId.DEFAULT_ORDER.size - 1, hidden.size)
+
+        // Restoring brings sections back and returns to default layout when empty.
+        for (section in HomeSectionId.DEFAULT_ORDER) {
+            hidden = HomeSectionOrdering.showSection(hidden, section)
+        }
+        assertTrue(hidden.isEmpty())
+        assertTrue(HomeSectionOrdering.isDefaultLayout(HomeSectionId.DEFAULT_ORDER, hidden))
+    }
+
+    @Test
+    fun `normalizeHidden prevents corrupted all-hidden persisted state`() {
+        val allIds = HomeSectionId.DEFAULT_ORDER.map { it.stableId }
+        val normalized = HomeSectionOrdering.normalizeHidden(allIds)
+        assertEquals(HomeSectionId.DEFAULT_ORDER.size - 1, normalized.size)
+        assertTrue(normalized.size < HomeSectionId.DEFAULT_ORDER.size)
+    }
 }

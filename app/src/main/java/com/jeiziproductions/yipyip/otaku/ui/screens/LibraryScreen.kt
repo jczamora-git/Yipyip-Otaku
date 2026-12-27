@@ -20,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.jeiziproductions.yipyip.otaku.core.library.CustomCollection
 import com.jeiziproductions.yipyip.otaku.core.library.LibraryStatus
 import com.jeiziproductions.yipyip.otaku.core.library.SavedAnimeEntry
 import com.jeiziproductions.yipyip.otaku.core.library.WatchHistoryEntry
@@ -58,9 +59,12 @@ fun LibraryScreen(
     onOpenSearch: () -> Unit,
     onOpenCategory: (LibraryCategory) -> Unit,
     onOpenSaved: (SavedAnimeEntry) -> Unit,
-    onOpenHistoryDetails: (WatchHistoryEntry) -> Unit
+    onOpenHistoryDetails: (WatchHistoryEntry) -> Unit,
+    onOpenCollection: (CustomCollection) -> Unit = {},
+    onCreateCollection: (name: String, description: String) -> Unit = { _, _ -> }
 ) {
     var localQuery by remember { mutableStateOf("") }
+    var showCreateCollectionModal by remember { mutableStateOf(false) }
     val q = localQuery.trim()
 
     fun matchesSaved(entry: SavedAnimeEntry): Boolean =
@@ -90,10 +94,17 @@ fun LibraryScreen(
     val history = remember(state.watchHistory, q) {
         state.watchHistory.filter(::matchesHistory)
     }
+    val collections = remember(state.customCollections, q) {
+        if (q.isEmpty()) state.customCollections
+        else state.customCollections.filter {
+            it.name.contains(q, ignoreCase = true) ||
+                it.description.contains(q, ignoreCase = true)
+        }
+    }
 
-    val isCompletelyEmpty = state.savedAnime.isEmpty() && state.watchHistory.isEmpty()
+    val isCompletelyEmpty = state.savedAnime.isEmpty() && state.watchHistory.isEmpty() && state.customCollections.isEmpty()
     val hasNoSearchHits = !isCompletelyEmpty &&
-        watching.isEmpty() && planToWatch.isEmpty() && completed.isEmpty() &&
+        collections.isEmpty() && watching.isEmpty() && planToWatch.isEmpty() && completed.isEmpty() &&
         onHold.isEmpty() && favorites.isEmpty() && dropped.isEmpty() && history.isEmpty()
 
     LazyColumn(
@@ -121,25 +132,75 @@ fun LibraryScreen(
             item(key = "library_empty") {
                 OtakuEmptyState(
                     title = "Your library is empty",
-                    description = "Save anime, set a watching status, or start an episode to build your personal list.",
+                    description = "Save anime, set a watching status, start an episode, or create a custom collection.",
                     actionLabel = "Search Anime",
                     onAction = onOpenSearch,
                     modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                 )
             }
-            return@LazyColumn
-        }
-
-        if (hasNoSearchHits) {
+            item(key = "sec_collections_empty") {
+                Column(
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)
+                ) {
+                    OtakuSectionHeader(
+                        title = "My Collections",
+                        actionLabel = "+ New",
+                        onAction = { showCreateCollectionModal = true }
+                    )
+                }
+            }
+        } else if (hasNoSearchHits) {
             item(key = "library_no_hits") {
                 OtakuEmptyState(
                     title = "No matches in library",
-                    description = "No saved or watched titles matched \"$q\".",
+                    description = "No saved titles, watch history, or collections matched \"$q\".",
                     modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                 )
             }
-            return@LazyColumn
+        } else {
+            // Custom Collections section (playlist-style user organization)
+            if (q.isEmpty() || collections.isNotEmpty()) {
+                item(key = "sec_collections") {
+                    Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
+                        OtakuSectionHeader(
+                            title = "My Collections",
+                            actionLabel = "+ New",
+                            onAction = { showCreateCollectionModal = true },
+                            modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                        )
+                        if (collections.isEmpty()) {
+                            OtakuEmptyState(
+                                title = "Create your first collection",
+                                description = "Group anime by genre, mood, or favorites — independent of your watchlist status.",
+                                actionLabel = "New Collection",
+                                onAction = { showCreateCollectionModal = true },
+                                modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                            )
+                        } else {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                                horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                            ) {
+                                items(collections, key = { "col:${it.id}" }) { col ->
+                                    CollectionCard(
+                                        collection = col,
+                                        onClick = { onOpenCollection(col) },
+                                        modifier = Modifier.width(LibraryCarouselPosterWidth)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
+
+        if (isCompletelyEmpty || hasNoSearchHits) {
+            if (showCreateCollectionModal) {
+                item(key = "create_col_anchor") {}
+            }
+        } else {
 
         if (watching.isNotEmpty()) {
             item(key = "sec_watching") {
@@ -247,6 +308,18 @@ fun LibraryScreen(
                 }
             }
         }
+        }
+    }
+
+    if (showCreateCollectionModal) {
+        CreateEditCollectionModal(
+            title = "New Collection",
+            onConfirm = { name, desc ->
+                onCreateCollection(name, desc)
+                showCreateCollectionModal = false
+            },
+            onDismiss = { showCreateCollectionModal = false }
+        )
     }
 }
 

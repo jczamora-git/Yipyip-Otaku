@@ -57,8 +57,11 @@ import coil3.request.ImageRequest
 import com.jeiziproductions.yipyip.otaku.core.anilist.AniListMedia
 import com.jeiziproductions.yipyip.otaku.core.error.SourceError
 import com.jeiziproductions.yipyip.otaku.core.error.SourceErrorCategory
+import com.jeiziproductions.yipyip.otaku.core.library.CustomCollectionLogic
+import com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.LibraryStatus
 import com.jeiziproductions.yipyip.otaku.core.library.MatchMethod
+import com.jeiziproductions.yipyip.otaku.core.library.WatchlistStatusMode
 import com.jeiziproductions.yipyip.otaku.core.matching.MatchConfidence
 import com.jeiziproductions.yipyip.otaku.core.matching.ScoredSourceCandidate
 import com.jeiziproductions.yipyip.otaku.core.matching.SourceMatcher
@@ -101,9 +104,12 @@ private val DetailsCarouselPosterWidth = 118.dp
 fun AnimeDetailsScreen(
     state: OtakuAppState,
     onBack: () -> Unit,
+    onSetAutoLibraryStatus: () -> Unit = {},
     onSetLibraryStatus: (LibraryStatus) -> Unit,
     onClearLibraryStatus: () -> Unit,
     onToggleFavorite: () -> Unit,
+    onToggleCollection: (collectionId: String) -> Unit = {},
+    onCreateCollectionAndAdd: (name: String, description: String) -> Unit = { _, _ -> },
     onOpenCorrectMatch: () -> Unit,
     onDismissCorrectMatch: () -> Unit,
     onSearchCorrectMatch: (String) -> Unit,
@@ -147,6 +153,7 @@ fun AnimeDetailsScreen(
     val sourceLabel = state.currentSourceName.ifBlank { anime.sourceId.substringAfterLast(':') }
     val history = state.watchHistory.firstOrNull { it.animeId == anime.id }
     val currentStatus = state.currentSavedEntry?.status
+    val currentStatusMode = state.currentSavedEntry?.statusMode
 
     fun buildImageModel(url: String?): Any? {
         if (url.isNullOrBlank()) return null
@@ -160,9 +167,21 @@ fun AnimeDetailsScreen(
     }
 
     var expandSynopsis by remember(anime.id) { mutableStateOf(false) }
-    var showStatusSheet by remember { mutableStateOf(false) }
+    var showLibrarySheet by remember { mutableStateOf(false) }
+    var showCreateCollectionModal by remember { mutableStateOf(false) }
     var showTroubleshootingSheet by remember { mutableStateOf(false) }
     var episodeActionTarget by remember { mutableStateOf<AnimeEpisode?>(null) }
+    val currentAnimeKey = remember(anime.id, anime.sourceId, details?.anilistId, state.currentAniListMedia?.id) {
+        CustomCollectionLogic.canonicalItemKey(
+            anilistId = details?.anilistId ?: state.currentAniListMedia?.id,
+            sourceId = anime.sourceId,
+            animeId = anime.id
+        )
+    }
+    val memberCollectionCount = remember(state.customCollections, currentAnimeKey) {
+        state.customCollections.count { CustomCollectionLogic.containsItem(it, currentAnimeKey) }
+    }
+    val isInLibraryOrCollections = currentStatus != null || memberCollectionCount > 0
     // 0 = Info, 1 = Watch (defaults to Watch when a playable CloudStream source is loaded)
     val defaultTab = if (isAniListOnly) 0 else 1
     var selectedTab by remember(anime.id) { mutableIntStateOf(defaultTab) }
@@ -170,8 +189,13 @@ fun AnimeDetailsScreen(
     val dubOptions = remember(state.episodes) {
         state.episodes.mapNotNull { it.dubStatus }.distinct()
     }
-    var selectedDub by remember(anime.id, dubOptions) {
-        mutableStateOf(dubOptions.firstOrNull())
+    var selectedDub by remember(anime.id, dubOptions, state.playerPrefs.preferredAnimeVersion) {
+        mutableStateOf(
+            EpisodeCompletionLogic.resolvePreferredDubOption(
+                availableOptions = dubOptions,
+                preferred = state.playerPrefs.preferredAnimeVersion
+            )
+        )
     }
     val dubFiltered = remember(state.episodes, selectedDub) {
         if (selectedDub == null) state.episodes else state.episodes.filter { it.dubStatus == selectedDub }
@@ -186,17 +210,39 @@ fun AnimeDetailsScreen(
         if (selectedSeason == null) dubFiltered else dubFiltered.filter { it.season == selectedSeason }
     }
 
-    val nextUnwatchedAfterHistory = remember(visibleEpisodes, history, state.episodeProgress) {
+    val nextUnwatchedAfterHistory = remember(visibleEpisodes, history, state.episodeProgress, currentAnimeKey) {
         if (history == null) {
-            visibleEpisodes.firstOrNull()
+            visibleEpisodes.firstOrNull {
+                EpisodeCompletionLogic.resolveCanonicalProgress(
+                    episodeId = it.id,
+                    animeKey = currentAnimeKey,
+                    season = it.season,
+                    episodeNumber = it.episodeNumber,
+                    progressMap = state.episodeProgress
+                )?.isCompleted != true
+            } ?: visibleEpisodes.firstOrNull()
         } else if (!history.isCompleted) {
             state.episodes.firstOrNull { it.id == history.episodeId } ?: history.toAnimeEpisode()
         } else {
             val idx = visibleEpisodes.indexOfFirst { it.id == history.episodeId }
             val after = if (idx >= 0) visibleEpisodes.drop(idx + 1) else visibleEpisodes
-            after.firstOrNull { state.episodeProgress[it.id]?.isCompleted != true }
-                ?: visibleEpisodes.firstOrNull { state.episodeProgress[it.id]?.isCompleted != true }
-                ?: state.episodes.firstOrNull { it.id == history.episodeId }
+            after.firstOrNull {
+                EpisodeCompletionLogic.resolveCanonicalProgress(
+                    episodeId = it.id,
+                    animeKey = currentAnimeKey,
+                    season = it.season,
+                    episodeNumber = it.episodeNumber,
+                    progressMap = state.episodeProgress
+                )?.isCompleted != true
+            } ?: visibleEpisodes.firstOrNull {
+                EpisodeCompletionLogic.resolveCanonicalProgress(
+                    episodeId = it.id,
+                    animeKey = currentAnimeKey,
+                    season = it.season,
+                    episodeNumber = it.episodeNumber,
+                    progressMap = state.episodeProgress
+                )?.isCompleted != true
+            } ?: state.episodes.firstOrNull { it.id == history.episodeId }
                 ?: history.toAnimeEpisode()
         }
     }
@@ -392,13 +438,13 @@ fun AnimeDetailsScreen(
                     }
 
                     OtakuOutlinedButton(
-                        onClick = { showStatusSheet = true },
-                        borderColor = if (currentStatus != null) OtakuColors.SelectedControl else OtakuColors.BorderStrong,
+                        onClick = { showLibrarySheet = true },
+                        borderColor = if (isInLibraryOrCollections) OtakuColors.SelectedControl else OtakuColors.BorderStrong,
                         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
                         modifier = Modifier.height(OtakuMetrics.PrimaryButtonHeight)
                     ) {
                         Text(
-                            text = currentStatus?.label ?: "Add to List",
+                            text = if (isInLibraryOrCollections) "Manage Library" else "Add to Library",
                             style = MaterialTheme.typography.labelMedium,
                             color = OtakuColors.TextPrimary,
                             maxLines = 1,
@@ -408,8 +454,8 @@ fun AnimeDetailsScreen(
                         Spacer(Modifier.width(4.dp))
                         Icon(
                             imageVector = OtakuIcons.ChevronDown,
-                            contentDescription = "Choose list status",
-                            tint = if (currentStatus != null) OtakuColors.TextPrimary else OtakuColors.TextSecondary,
+                            contentDescription = "Manage watchlist status and collections",
+                            tint = if (isInLibraryOrCollections) OtakuColors.TextPrimary else OtakuColors.TextSecondary,
                             modifier = Modifier.size(16.dp)
                         )
                     }
@@ -794,9 +840,15 @@ fun AnimeDetailsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val watchedCountInView = remember(visibleEpisodes, state.episodeProgress, history) {
+                                val watchedCountInView = remember(visibleEpisodes, state.episodeProgress, history, currentAnimeKey) {
                                     visibleEpisodes.count { ep ->
-                                        val prog = state.episodeProgress[ep.id]
+                                        val prog = EpisodeCompletionLogic.resolveCanonicalProgress(
+                                            episodeId = ep.id,
+                                            animeKey = currentAnimeKey,
+                                            season = ep.season,
+                                            episodeNumber = ep.episodeNumber,
+                                            progressMap = state.episodeProgress
+                                        )
                                         prog?.isCompleted ?: (history?.episodeId == ep.id && history.isCompleted)
                                     }
                                 }
@@ -910,12 +962,20 @@ fun AnimeDetailsScreen(
                     }
 
                     items(visibleEpisodes, key = { it.id }) { ep ->
-                        val epProgress = state.episodeProgress[ep.id]
+                        val epProgress = remember(ep, state.episodeProgress, currentAnimeKey) {
+                            EpisodeCompletionLogic.resolveCanonicalProgress(
+                                episodeId = ep.id,
+                                animeKey = currentAnimeKey,
+                                season = ep.season,
+                                episodeNumber = ep.episodeNumber,
+                                progressMap = state.episodeProgress
+                            )
+                        }
                         val isCurrentHistory = history?.episodeId == ep.id
                         val progressFraction = epProgress?.progressFraction
-                            ?: if (isCurrentHistory) history?.progressFraction ?: 0f else 0f
+                            ?: if (isCurrentHistory) history.progressFraction else 0f
                         val isCompleted = epProgress?.isCompleted
-                            ?: (isCurrentHistory && history?.isCompleted == true)
+                            ?: (isCurrentHistory && history.isCompleted)
                         val thumbUrl = ep.thumbnailUrl ?: backdropUrl ?: posterUrl
                         val cleanTitle = ep.displayTitle?.takeIf { it.isNotBlank() } ?: ep.name
                         val epMeta = buildList {
@@ -1039,7 +1099,13 @@ fun AnimeDetailsScreen(
 
         // Episode watched override action sheet
         episodeActionTarget?.let { targetEp ->
-            val targetProgress = state.episodeProgress[targetEp.id]
+            val targetProgress = EpisodeCompletionLogic.resolveCanonicalProgress(
+                episodeId = targetEp.id,
+                animeKey = currentAnimeKey,
+                season = targetEp.season,
+                episodeNumber = targetEp.episodeNumber,
+                progressMap = state.episodeProgress
+            )
             val targetIsWatched = targetProgress?.isCompleted
                 ?: (history?.episodeId == targetEp.id && history.isCompleted)
             val targetTitle = targetEp.displayTitle?.takeIf { it.isNotBlank() } ?: targetEp.name
@@ -1089,52 +1155,199 @@ fun AnimeDetailsScreen(
             }
         }
 
-        // Single-choice Library Status Sheet using unified OtakuAdaptiveModal
-        if (showStatusSheet) {
+        // Unified Add to Library sheet: independent Watchlist Status + Custom Collections
+        if (showLibrarySheet) {
             OtakuAdaptiveModal(
-                title = "List Status",
+                title = if (isInLibraryOrCollections) "Manage Library" else "Add to Library",
                 subtitle = title,
-                onDismiss = { showStatusSheet = false }
+                onDismiss = { showLibrarySheet = false },
+                footer = {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                horizontal = OtakuMetrics.ScreenHorizontal,
+                                vertical = OtakuMetrics.Space12
+                            ),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        OtakuPrimaryButton(
+                            onClick = { showLibrarySheet = false },
+                            compact = true
+                        ) {
+                            Text("Done", maxLines = 1, softWrap = false)
+                        }
+                    }
+                }
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(
-                            start = OtakuMetrics.ScreenHorizontal,
-                            end = OtakuMetrics.ScreenHorizontal,
-                            bottom = OtakuMetrics.Space16
-                        ),
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth(),
+                    contentPadding = PaddingValues(
+                        start = OtakuMetrics.ScreenHorizontal,
+                        end = OtakuMetrics.ScreenHorizontal,
+                        bottom = OtakuMetrics.Space12
+                    ),
                     verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)
                 ) {
-                    OtakuSelectionRow(
-                        title = "Not in List",
-                        selected = currentStatus == null,
-                        onClick = {
-                            onClearLibraryStatus()
-                            showStatusSheet = false
-                        }
-                    )
-                    HorizontalDivider(
-                        color = OtakuColors.Border,
-                        thickness = 0.6.dp,
-                        modifier = Modifier.padding(vertical = 2.dp)
-                    )
-                    LibraryStatus.entries.forEach { opt ->
+                    item(key = "hdr_watchlist_status") {
+                        Text(
+                            text = "WATCHLIST STATUS",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = OtakuColors.TextMuted,
+                            modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)
+                        )
+                    }
+                    item(key = "status_auto") {
+                        val isAutoSelected = currentStatusMode == WatchlistStatusMode.AUTO && currentStatus != null
+                        OtakuSelectionRow(
+                            title = "Auto (Recommended)",
+                            subtitle = if (isAutoSelected) {
+                                "Auto - ${currentStatus?.label}"
+                            } else {
+                                "Updates automatically from episode progress"
+                            },
+                            selected = isAutoSelected,
+                            onClick = { onSetAutoLibraryStatus() }
+                        )
+                    }
+                    items(LibraryStatus.entries, key = { "status_${it.name}" }) { opt ->
+                        val isManualSelected = currentStatusMode != WatchlistStatusMode.AUTO && currentStatus == opt
                         OtakuSelectionRow(
                             title = opt.label,
-                            selected = currentStatus == opt,
+                            subtitle = if (isManualSelected) "Manual override" else null,
+                            selected = isManualSelected,
                             onClick = {
-                                if (currentStatus == opt) {
+                                if (isManualSelected) {
                                     onClearLibraryStatus()
                                 } else {
                                     onSetLibraryStatus(opt)
                                 }
-                                showStatusSheet = false
                             }
                         )
                     }
+                    item(key = "status_none") {
+                        OtakuSelectionRow(
+                            title = "Not in List",
+                            selected = currentStatus == null,
+                            onClick = { onClearLibraryStatus() }
+                        )
+                    }
+
+                    item(key = "div_library_sections") {
+                        HorizontalDivider(
+                            color = OtakuColors.Border,
+                            thickness = 0.6.dp,
+                            modifier = Modifier.padding(vertical = 8.dp)
+                        )
+                    }
+
+                    item(key = "hdr_custom_collections") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "CUSTOM COLLECTIONS",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OtakuColors.TextMuted
+                            )
+                            OtakuCompactButton(
+                                label = "Create New Collection",
+                                leadingIcon = OtakuIcons.Plus,
+                                onClick = { showCreateCollectionModal = true }
+                            )
+                        }
+                    }
+
+                    if (state.customCollections.isEmpty()) {
+                        item(key = "collections_empty") {
+                            Surface(
+                                color = OtakuColors.SurfaceElevated,
+                                shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                                border = BorderStroke(0.7.dp, OtakuColors.Border),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = "No collections yet. Create one to organize anime independently of watchlist status.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = OtakuColors.TextSecondary,
+                                    modifier = Modifier.padding(14.dp)
+                                )
+                            }
+                        }
+                    } else {
+                        items(state.customCollections, key = { "col_pick_${it.id}" }) { col ->
+                            val included = CustomCollectionLogic.containsItem(col, currentAnimeKey)
+                            Surface(
+                                color = if (included) OtakuColors.SurfaceHighlight else OtakuColors.SurfaceElevated,
+                                shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                                border = BorderStroke(
+                                    width = if (included) 1.1.dp else 0.7.dp,
+                                    color = if (included) OtakuColors.SelectedControl else OtakuColors.Border
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(OtakuMetrics.CardRadius))
+                                    .clickable { onToggleCollection(col.id) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    CollectionCoverArt(
+                                        coverUrls = col.coverArtworkUrls,
+                                        contentDescription = col.name,
+                                        modifier = Modifier.size(40.dp)
+                                    )
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(1.dp)
+                                    ) {
+                                        Text(
+                                            text = col.name,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = if (included) FontWeight.SemiBold else FontWeight.Medium,
+                                            color = OtakuColors.TextPrimary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${col.count} anime",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OtakuColors.TextSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = if (included) OtakuIcons.CheckCircle else OtakuIcons.CircleOutline,
+                                        contentDescription = if (included) "Remove from ${col.name}" else "Add to ${col.name}",
+                                        tint = if (included) OtakuColors.TextPrimary else OtakuColors.TextMuted,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
+        }
+
+        if (showCreateCollectionModal) {
+            CreateEditCollectionModal(
+                title = "New Collection",
+                confirmLabel = "Create & Add",
+                onConfirm = { name, desc ->
+                    onCreateCollectionAndAdd(name, desc)
+                    showCreateCollectionModal = false
+                },
+                onDismiss = { showCreateCollectionModal = false }
+            )
         }
 
         // Troubleshooting guide sheet for missing/unloaded extensions

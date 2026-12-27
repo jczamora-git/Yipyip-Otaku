@@ -85,7 +85,7 @@ fun HomeScreen(
     onOpenGenre: (String) -> Unit,
     onOpenAiringCalendar: () -> Unit,
     onRefreshDiscovery: () -> Unit,
-    onSaveHomeSectionOrder: (List<HomeSectionId>) -> Unit = {},
+    onSaveHomeLayout: (List<HomeSectionId>, Set<HomeSectionId>) -> Unit = { _, _ -> },
     onOpenRecommendations: (RecommendationsTab) -> Unit = {},
     onScrollingChanged: (Boolean) -> Unit = {}
 ) {
@@ -200,8 +200,9 @@ fun HomeScreen(
                 }
             }
 
-            // Reorderable Home sections driven by persisted HomeSectionId order
+            // Reorderable Home sections driven by persisted HomeSectionId order and visibility
             for (sectionId in state.homeSectionOrder) {
+                if (sectionId in state.hiddenHomeSections) continue
                 when (sectionId) {
                     HomeSectionId.CONTINUE_WATCHING -> {
                         if (continueWatching.isNotEmpty()) {
@@ -391,8 +392,9 @@ fun HomeScreen(
     if (showEditHomeSheet) {
         EditHomeSheet(
             currentOrder = state.homeSectionOrder,
-            onSave = { updated ->
-                onSaveHomeSectionOrder(updated)
+            currentHidden = state.hiddenHomeSections,
+            onSave = { updatedOrder, updatedHidden ->
+                onSaveHomeLayout(updatedOrder, updatedHidden)
                 showEditHomeSheet = false
             },
             onDismiss = { showEditHomeSheet = false }

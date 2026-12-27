@@ -7,6 +7,7 @@ import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.LocalActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -47,10 +48,12 @@ import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPageHeader
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuTab
 import com.jeiziproductions.yipyip.otaku.ui.diagnostic.DiagnosticScreen
 import com.jeiziproductions.yipyip.otaku.ui.diagnostic.DiagnosticViewModel
+import com.jeiziproductions.yipyip.otaku.ui.player.OtakuOrientationPolicy
 import com.jeiziproductions.yipyip.otaku.ui.screens.AboutOtakuScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.AiringCalendarScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.AnimeDetailsScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.BrowseResultsScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.CollectionDetailsScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.DataDashboardScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.DiscoverySeeAllScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.ExtensionsScreen
@@ -125,7 +128,8 @@ fun OtakuAppRoot(
             libraryStore = app.libraryStore,
             aniListClient = app.aniListClient,
             recommendationStore = app.recommendationStore,
-            reminderStore = app.reminderStore
+            reminderStore = app.reminderStore,
+            collectionStore = app.collectionStore
         )
     )
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -240,6 +244,26 @@ fun OtakuAppRoot(
     }
 
     val overlay = state.activeOverlay
+    val hostActivity = LocalActivity.current
+
+    // Centralized orientation safety net: whenever the user is NOT in the player,
+    // guarantee normal app orientation policy and visible system bars (including after
+    // unexpected player exits, process recreation, or resuming from background).
+    LaunchedEffect(overlay, hostActivity) {
+        if (overlay != OtakuOverlay.PlayerRoute) {
+            OtakuOrientationPolicy.restoreNormalAppOrientation(hostActivity)
+        }
+    }
+
+    DisposableEffect(lifecycleOwner, hostActivity, overlay) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME && overlay != OtakuOverlay.PlayerRoute) {
+                OtakuOrientationPolicy.restoreNormalAppOrientation(hostActivity)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
     var isHomeScrolling by remember { mutableStateOf(false) }
     var surpriseAttemptedThisSession by remember { mutableStateOf(false) }
     var activeSurpriseItem by remember { mutableStateOf<RecommendationItem?>(null) }
@@ -451,6 +475,29 @@ fun OtakuAppRoot(
         return
     }
 
+    if (overlay == OtakuOverlay.CollectionDetailsRoute) {
+        val activeCollection = state.customCollections.firstOrNull { it.id == state.selectedCollectionId }
+        if (activeCollection != null) {
+            CollectionDetailsScreen(
+                collection = activeCollection,
+                onBack = { vm.navigateBack() },
+                onOpenAnime = { item ->
+                    vm.openAnime(item.toAnimeSummary(), sourceNameHint = item.sourceName)
+                },
+                onRemoveAnime = { animeKey ->
+                    vm.removeAnimeFromCollection(activeCollection.id, animeKey)
+                },
+                onRename = { name, desc ->
+                    vm.updateCollection(activeCollection.id, name, desc)
+                },
+                onDelete = {
+                    vm.deleteCollection(activeCollection.id)
+                }
+            )
+            return
+        }
+    }
+
     if (overlay == OtakuOverlay.LibraryCategoryRoute) {
         LibraryCategoryScreen(
             category = state.selectedLibraryCategory,
@@ -640,9 +687,12 @@ fun OtakuAppRoot(
         AnimeDetailsScreen(
             state = state,
             onBack = { vm.navigateBack() },
+            onSetAutoLibraryStatus = vm::setAutoLibraryStatusForCurrentAnime,
             onSetLibraryStatus = vm::setLibraryStatusForCurrentAnime,
             onClearLibraryStatus = vm::clearLibraryStatusForCurrentAnime,
             onToggleFavorite = vm::toggleFavoriteCurrentAnime,
+            onToggleCollection = vm::toggleCurrentAnimeInCollection,
+            onCreateCollectionAndAdd = vm::createCollectionAndAddCurrentAnime,
             onOpenCorrectMatch = vm::openCorrectMatchSheet,
             onDismissCorrectMatch = vm::dismissCorrectMatchSheet,
             onSearchCorrectMatch = vm::searchAniListMatches,
@@ -701,7 +751,7 @@ fun OtakuAppRoot(
                         onOpenGenre = vm::openGenres,
                         onOpenAiringCalendar = vm::openAiringCalendar,
                         onRefreshDiscovery = vm::refreshDiscovery,
-                        onSaveHomeSectionOrder = vm::saveHomeSectionOrder,
+                        onSaveHomeLayout = vm::saveHomeLayout,
                         onOpenRecommendations = vm::openRecommendations,
                         onScrollingChanged = { isHomeScrolling = it }
                     )
@@ -724,7 +774,9 @@ fun OtakuAppRoot(
                         },
                         onOpenHistoryDetails = { entry ->
                             vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
-                        }
+                        },
+                        onOpenCollection = { col -> vm.openCollection(col.id) },
+                        onCreateCollection = { name, desc -> vm.createCollection(name, desc) }
                     )
                     OtakuTab.YIPYIP -> YipyipScreen(
                         state = state,
