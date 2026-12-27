@@ -128,8 +128,8 @@ fun HomeScreen(
                 )
             }
 
-            // Setup banner only when zero streaming sources are loaded
-            if (activeSource == null) {
+            // Setup banner only when zero streaming sources are loaded and auto-restore is not pending
+            if (activeSource == null && !state.isRestoringExtensions) {
                 item(key = "setup_banner") {
                     Surface(
                         color = OtakuColors.Surface,

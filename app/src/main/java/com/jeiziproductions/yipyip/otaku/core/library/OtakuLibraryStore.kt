@@ -120,13 +120,19 @@ data class EpisodeProgressEntry(
     val dubStatus: String? = null,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
-    val updatedAtMs: Long = 0L
+    val updatedAtMs: Long = 0L,
+    val isWatched: Boolean = false,
+    val manualOverride: Boolean? = null,
+    val watchedAtMs: Long? = null,
+    val anilistId: Int? = null,
+    val episodeNumber: Float? = null,
+    val actualWatchTimeMs: Long = 0L
 ) {
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
 
     val isCompleted: Boolean
-        get() = durationMs > 0L && progressFraction >= 0.90f
+        get() = manualOverride ?: (isWatched || (durationMs > 0L && progressFraction >= 0.90f))
 }
 
 enum class SubtitleBackgroundStyle(val label: String) {
@@ -182,7 +188,9 @@ data class PlayerPreferences(
     val preferredQuality: String = "Auto",
     val preferredServerHost: String? = null,
     val subtitleAppearance: SubtitleAppearancePrefs = SubtitleAppearancePrefs(),
-    val developerModeEnabled: Boolean = false
+    val developerModeEnabled: Boolean = false,
+    val autoMarkWatched: Boolean = true,
+    val watchedThresholdPercent: Int = EpisodeCompletionLogic.DEFAULT_THRESHOLD_PERCENT
 )
 
 data class AnimePlaybackPreferences(
@@ -465,11 +473,14 @@ class OtakuLibraryStore(context: Context) {
         sourceName: String,
         episode: AnimeEpisode,
         positionMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        anilistId: Int? = null,
+        watchTimeDeltaMs: Long = 0L
     ) {
         val safePos = positionMs.coerceAtLeast(0L)
         val safeDur = durationMs.coerceAtLeast(0L)
-        if (safePos == 0L && safeDur == 0L) return
+        val safeDelta = watchTimeDeltaMs.coerceIn(0L, EpisodeCompletionLogic.MAX_SINGLE_TICK_MS)
+        if (safePos == 0L && safeDur == 0L && safeDelta == 0L) return
         val now = System.currentTimeMillis()
         val entry = WatchHistoryEntry(
             animeId = anime.id,
@@ -492,15 +503,43 @@ class OtakuLibraryStore(context: Context) {
         _watchHistory.value = updated
         persistWatchHistory(updated)
 
+        val existingEp = _episodeProgress.value[episode.id]
+        val playerCfg = _playerPrefs.value
+        val autoMarkedNow = EpisodeCompletionLogic.shouldAutoMarkWatched(
+            positionMs = safePos,
+            durationMs = safeDur,
+            autoMarkEnabled = playerCfg.autoMarkWatched,
+            thresholdPercent = playerCfg.watchedThresholdPercent
+        )
+        val resolvedWatched = EpisodeCompletionLogic.resolveWatchedState(
+            previouslyWatched = existingEp?.isWatched ?: false,
+            manualOverride = existingEp?.manualOverride,
+            autoMarkedNow = autoMarkedNow
+        )
+        val resolvedWatchedAt = when {
+            resolvedWatched && existingEp?.watchedAtMs != null -> existingEp.watchedAtMs
+            resolvedWatched -> now
+            else -> null
+        }
+        val resolvedAniListId = anilistId?.takeIf { it > 0 }
+            ?: existingEp?.anilistId
+            ?: getCachedAniListId(anime.id)
+
         val epEntry = EpisodeProgressEntry(
             episodeId = episode.id,
             animeId = anime.id,
             sourceId = anime.sourceId,
-            season = episode.season,
-            dubStatus = episode.dubStatus,
+            season = episode.season ?: existingEp?.season,
+            dubStatus = episode.dubStatus ?: existingEp?.dubStatus,
             positionMs = safePos,
-            durationMs = safeDur,
-            updatedAtMs = now
+            durationMs = if (safeDur > 0L) safeDur else (existingEp?.durationMs ?: 0L),
+            updatedAtMs = now,
+            isWatched = resolvedWatched,
+            manualOverride = existingEp?.manualOverride,
+            watchedAtMs = resolvedWatchedAt,
+            anilistId = resolvedAniListId,
+            episodeNumber = episode.episodeNumber ?: existingEp?.episodeNumber,
+            actualWatchTimeMs = (existingEp?.actualWatchTimeMs ?: 0L) + safeDelta
         )
         val nextEpMap = _episodeProgress.value.toMutableMap()
         nextEpMap[episode.id] = epEntry
@@ -514,6 +553,153 @@ class OtakuLibraryStore(context: Context) {
         }
         _episodeProgress.value = trimmed
         persistEpisodeProgress(trimmed)
+    }
+
+    /**
+     * Explicit manual Mark Watched / Mark Unwatched override.
+     * Preserves resume position, duration, and accumulated watch time.
+     */
+    fun setEpisodeWatchedOverride(
+        anime: AnimeSummary,
+        episode: AnimeEpisode,
+        watched: Boolean,
+        anilistId: Int? = null
+    ) {
+        val now = System.currentTimeMillis()
+        val existing = _episodeProgress.value[episode.id]
+        val resolvedAniListId = anilistId?.takeIf { it > 0 }
+            ?: existing?.anilistId
+            ?: getCachedAniListId(anime.id)
+        val updated = EpisodeProgressEntry(
+            episodeId = episode.id,
+            animeId = anime.id,
+            sourceId = anime.sourceId,
+            season = episode.season ?: existing?.season,
+            dubStatus = episode.dubStatus ?: existing?.dubStatus,
+            positionMs = existing?.positionMs ?: 0L,
+            durationMs = existing?.durationMs ?: 0L,
+            updatedAtMs = now,
+            isWatched = watched,
+            manualOverride = watched,
+            watchedAtMs = if (watched) (existing?.watchedAtMs ?: now) else null,
+            anilistId = resolvedAniListId,
+            episodeNumber = episode.episodeNumber ?: existing?.episodeNumber,
+            actualWatchTimeMs = existing?.actualWatchTimeMs ?: 0L
+        )
+        val nextEpMap = _episodeProgress.value.toMutableMap()
+        nextEpMap[episode.id] = updated
+        _episodeProgress.value = nextEpMap
+        persistEpisodeProgress(nextEpMap)
+    }
+
+    /**
+     * Derives local-first viewing statistics from persisted episode, history, and library records.
+     * Deduplicates sub/dub and alternate-source episodes using canonical AniList + season + episode keys.
+     * Never invents historic watch durations for legacy v1.0.0 records.
+     */
+    fun computeViewingStats(
+        knownTotalEpisodesByAnimeKey: Map<String, Int> = emptyMap(),
+        airingAnimeKeys: Set<String> = emptySet()
+    ): ViewingStats {
+        val savedList = _savedAnime.value
+        val historyList = _watchHistory.value
+        val progressMap = _episodeProgress.value
+
+        val savedByKey = savedList.associateBy {
+            EpisodeCompletionLogic.canonicalAnimeKey(it.anilistId, it.sourceId, it.id)
+        }
+        val historyByKey = historyList.associateBy {
+            val aid = getCachedAniListId(it.animeId)
+            EpisodeCompletionLogic.canonicalAnimeKey(aid, it.sourceId, it.animeId)
+        }
+
+        val watchedKeysGlobal = HashSet<String>()
+        val watchedByAnime = HashMap<String, MutableSet<String>>()
+        val watchTimeByAnime = HashMap<String, Long>()
+        val lastWatchedByAnime = HashMap<String, Long>()
+        val lastEpByAnime = HashMap<String, String>()
+        var totalWatchTimeMs = 0L
+        var lastActivityMs = 0L
+
+        progressMap.values.forEach { ep ->
+            val aid = ep.anilistId ?: getCachedAniListId(ep.animeId)
+            val animeKey = EpisodeCompletionLogic.canonicalAnimeKey(aid, ep.sourceId, ep.animeId)
+            val epKey = EpisodeCompletionLogic.canonicalEpisodeKey(
+                animeKey = animeKey,
+                season = ep.season,
+                episodeNumber = ep.episodeNumber,
+                episodeId = ep.episodeId
+            )
+
+            if (ep.actualWatchTimeMs > 0L) {
+                totalWatchTimeMs += ep.actualWatchTimeMs
+                watchTimeByAnime[animeKey] = (watchTimeByAnime[animeKey] ?: 0L) + ep.actualWatchTimeMs
+            }
+
+            if (ep.updatedAtMs > lastActivityMs) {
+                lastActivityMs = ep.updatedAtMs
+            }
+            if (ep.updatedAtMs >= (lastWatchedByAnime[animeKey] ?: 0L)) {
+                lastWatchedByAnime[animeKey] = ep.updatedAtMs
+                lastEpByAnime[animeKey] = ep.episodeId
+            }
+
+            if (ep.isCompleted) {
+                watchedKeysGlobal += epKey
+                watchedByAnime.getOrPut(animeKey) { HashSet() } += epKey
+            }
+        }
+
+        historyList.forEach { h ->
+            if (h.updatedAtMs > lastActivityMs) lastActivityMs = h.updatedAtMs
+        }
+
+        val allAnimeKeys = (savedByKey.keys + historyByKey.keys + watchedByAnime.keys + lastWatchedByAnime.keys)
+        val perAnime = HashMap<String, AnimeViewingStats>(allAnimeKeys.size)
+        var completedCount = 0
+        var watchingCount = 0
+
+        for (animeKey in allAnimeKeys) {
+            val saved = savedByKey[animeKey]
+            val hist = historyByKey[animeKey]
+            val uniqueWatched = watchedByAnime[animeKey]?.size ?: 0
+            val knownTotal = knownTotalEpisodesByAnimeKey[animeKey]
+            val isAiring = animeKey in airingAnimeKeys
+
+            val isCompleted = when {
+                saved?.status == LibraryStatus.COMPLETED -> true
+                !isAiring && knownTotal != null && knownTotal > 0 && uniqueWatched >= knownTotal -> true
+                else -> false
+            }
+            if (isCompleted) completedCount++
+            if (!isCompleted && (saved?.status == LibraryStatus.WATCHING || (hist != null && uniqueWatched > 0))) {
+                watchingCount++
+            }
+
+            val anilistId = saved?.anilistId ?: animeKey.takeIf { it.startsWith("anilist:") }
+                ?.removePrefix("anilist:")?.toIntOrNull()
+            perAnime[animeKey] = AnimeViewingStats(
+                animeKey = animeKey,
+                anilistId = anilistId,
+                title = saved?.title ?: hist?.animeTitle ?: "Untitled",
+                uniqueEpisodesWatched = uniqueWatched,
+                totalWatchTimeMs = watchTimeByAnime[animeKey] ?: 0L,
+                lastWatchedAtMs = maxOf(lastWatchedByAnime[animeKey] ?: 0L, hist?.updatedAtMs ?: 0L),
+                lastWatchedEpisodeId = lastEpByAnime[animeKey] ?: hist?.episodeId,
+                addedAtMs = saved?.addedAtMs,
+                watchlistStatus = saved?.status,
+                isCompleted = isCompleted
+            )
+        }
+
+        return ViewingStats(
+            uniqueEpisodesWatched = watchedKeysGlobal.size,
+            completedAnimeCount = completedCount,
+            currentlyWatchingCount = watchingCount,
+            totalWatchTimeMs = totalWatchTimeMs,
+            lastPlaybackActivityMs = lastActivityMs,
+            perAnime = perAnime
+        )
     }
 
     fun removeHistory(animeId: String) {
@@ -569,6 +755,8 @@ class OtakuLibraryStore(context: Context) {
             updated.preferredServerHost?.let { put("preferredServerHost", it) }
             put("subtitleAppearance", saObj)
             put("developerModeEnabled", updated.developerModeEnabled)
+            put("autoMarkWatched", updated.autoMarkWatched)
+            put("watchedThresholdPercent", EpisodeCompletionLogic.normalizeThresholdPercent(updated.watchedThresholdPercent))
         }
         prefs.edit().putString(KEY_PLAYER_PREFS, obj.toString()).apply()
     }
@@ -694,6 +882,12 @@ class OtakuLibraryStore(context: Context) {
                     put("positionMs", e.positionMs)
                     put("durationMs", e.durationMs)
                     put("updatedAtMs", e.updatedAtMs)
+                    put("isWatched", e.isWatched)
+                    if (e.manualOverride != null) put("manualOverride", e.manualOverride) else put("manualOverride", JSONObject.NULL)
+                    e.watchedAtMs?.let { put("watchedAtMs", it) }
+                    e.anilistId?.let { put("anilistId", it) }
+                    e.episodeNumber?.let { put("episodeNumber", it.toDouble()) }
+                    put("actualWatchTimeMs", e.actualWatchTimeMs)
                 }
             )
         }
@@ -712,15 +906,32 @@ class OtakuLibraryStore(context: Context) {
                 val animeId = o.optString("animeId")
                 val sourceId = o.optString("sourceId")
                 if (animeId.isBlank() || sourceId.isBlank()) continue
+                val posMs = o.optLong("positionMs", 0L)
+                val durMs = o.optLong("durationMs", 0L)
+                val legacyCompleted = durMs > 0L && (posMs.toDouble() / durMs.toDouble()) >= 0.90
+                val isWatched = if (o.has("isWatched")) o.optBoolean("isWatched", false) else legacyCompleted
+                val manualOverride = if (o.has("manualOverride") && !o.isNull("manualOverride")) {
+                    o.optBoolean("manualOverride")
+                } else {
+                    null
+                }
                 result[id] = EpisodeProgressEntry(
                     episodeId = id,
                     animeId = animeId,
                     sourceId = sourceId,
                     season = if (o.has("season") && !o.isNull("season")) o.optInt("season") else null,
                     dubStatus = o.optString("dubStatus").takeIf { it.isNotBlank() },
-                    positionMs = o.optLong("positionMs", 0L),
-                    durationMs = o.optLong("durationMs", 0L),
-                    updatedAtMs = o.optLong("updatedAtMs", 0L)
+                    positionMs = posMs,
+                    durationMs = durMs,
+                    updatedAtMs = o.optLong("updatedAtMs", 0L),
+                    isWatched = isWatched,
+                    manualOverride = manualOverride,
+                    watchedAtMs = if (o.has("watchedAtMs") && !o.isNull("watchedAtMs")) o.optLong("watchedAtMs") else null,
+                    anilistId = if (o.has("anilistId") && !o.isNull("anilistId")) o.optInt("anilistId") else null,
+                    episodeNumber = if (o.has("episodeNumber") && !o.isNull("episodeNumber")) {
+                        o.optDouble("episodeNumber").toFloat()
+                    } else null,
+                    actualWatchTimeMs = o.optLong("actualWatchTimeMs", 0L).coerceAtLeast(0L)
                 )
             }
             result
@@ -740,6 +951,12 @@ class OtakuLibraryStore(context: Context) {
                     put("positionMs", e.positionMs)
                     put("durationMs", e.durationMs)
                     put("updatedAtMs", e.updatedAtMs)
+                    put("isWatched", e.isWatched)
+                    if (e.manualOverride != null) put("manualOverride", e.manualOverride) else put("manualOverride", JSONObject.NULL)
+                    e.watchedAtMs?.let { put("watchedAtMs", it) }
+                    e.anilistId?.let { put("anilistId", it) }
+                    e.episodeNumber?.let { put("episodeNumber", it.toDouble()) }
+                    put("actualWatchTimeMs", e.actualWatchTimeMs)
                 }
             )
         }
@@ -792,7 +1009,11 @@ class OtakuLibraryStore(context: Context) {
                 preferredQuality = o.optString("preferredQuality", "Auto").ifBlank { "Auto" },
                 preferredServerHost = o.optString("preferredServerHost").takeIf { it.isNotBlank() },
                 subtitleAppearance = sa,
-                developerModeEnabled = o.optBoolean("developerModeEnabled", false)
+                developerModeEnabled = o.optBoolean("developerModeEnabled", false),
+                autoMarkWatched = o.optBoolean("autoMarkWatched", true),
+                watchedThresholdPercent = EpisodeCompletionLogic.normalizeThresholdPercent(
+                    o.optInt("watchedThresholdPercent", EpisodeCompletionLogic.DEFAULT_THRESHOLD_PERCENT)
+                )
             )
         }.getOrDefault(PlayerPreferences())
     }

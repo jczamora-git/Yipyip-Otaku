@@ -6,6 +6,7 @@ import com.jeiziproductions.yipyip.otaku.core.error.SourceResult
 import com.jeiziproductions.yipyip.otaku.core.model.DiagnosticRecord
 import com.jeiziproductions.yipyip.otaku.core.routing.SourceRegistry
 import com.jeiziproductions.yipyip.otaku.core.routing.SourceRouter
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -19,6 +20,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.security.MessageDigest
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.zip.ZipFile
 
 /**
@@ -54,19 +56,25 @@ class CloudStreamRepositoryManager(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
+    private val _restoreState = MutableStateFlow(ExtensionRestoreState.IDLE)
+    val restoreState: StateFlow<ExtensionRestoreState> = _restoreState.asStateFlow()
+
+    private val restoreAttempted = AtomicBoolean(false)
+
     companion object {
         const val DEFAULT_RAGHAV_REPO_URL =
             "https://raw.githubusercontent.com/KSHITIJ8473/raghav/builds/repo.json"
     }
 
     /**
-     * Restores persisted repositories/plugins and ensures the default Raghav repository
-     * is registered without duplicates. Fetches the catalog asynchronously on first launch
-     * and gracefully preserves cached state when offline.
-     * NEVER auto-downloads or auto-executes plugins.
+     * Restores persisted repositories/plugins, automatically re-loads previously approved &
+     * enabled extensions, and ensures the default Raghav repository is registered without
+     * duplicates. Fetches the catalog asynchronously on first launch and gracefully preserves
+     * cached state when offline. NEVER auto-downloads or auto-approves untrusted plugins.
      */
     suspend fun ensureDefaultRepositoryInitialized() {
         restorePersistedState()
+        autoRestoreApprovedPlugins(forceRetry = false)
         val hasDefault = _repositories.value.any { it.url == DEFAULT_RAGHAV_REPO_URL }
         if (!hasDefault) {
             persistence.saveRepoUrls(
@@ -74,12 +82,74 @@ class CloudStreamRepositoryManager(
             )
             addAndFetchRepository(DEFAULT_RAGHAV_REPO_URL)
         } else {
-            // Refresh asynchronously if default repo has never been fetched in this session
             val defaultRepo = _repositories.value.firstOrNull { it.url == DEFAULT_RAGHAV_REPO_URL }
             if (defaultRepo != null && defaultRepo.pluginCount == 0) {
                 addAndFetchRepository(DEFAULT_RAGHAV_REPO_URL)
             }
         }
+    }
+
+    /**
+     * Safely restores previously approved, auto-restore-enabled, compatible plugins whose
+     * providers are not yet registered in SourceRegistry.
+     * - Safe against repeated startup calls (guarded by [restoreAttempted] unless [forceRetry]).
+     * - Respects manually disabled/unloaded extensions (`autoRestoreEnabled == false`).
+     * - Never approves untrusted extensions (`userApproved == false`).
+     * - Isolates individual failures so one corrupt/incompatible extension never blocks others.
+     */
+    suspend fun autoRestoreApprovedPlugins(forceRetry: Boolean = false) {
+        if (!forceRetry && !restoreAttempted.compareAndSet(false, true)) return
+        if (forceRetry) restoreAttempted.set(true)
+
+        val snapshot = _plugins.value
+        val registeredPackages = registry.snapshot.value.animeDescriptors
+            .map { it.extensionPackage }
+            .toSet()
+
+        val candidates = snapshot.filter { plugin ->
+            ExtensionRestoreDecision.shouldRestore(
+                isDownloaded = plugin.isDownloaded,
+                userApproved = plugin.userApproved,
+                autoRestoreEnabled = plugin.autoRestoreEnabled,
+                isCompatible = plugin.compatibility?.isCompatible == true,
+                alreadyRegistered = "cloudstream.${plugin.stableKey}" in registeredPackages
+            )
+        }
+
+        if (candidates.isEmpty()) {
+            _restoreState.value = ExtensionRestoreState.COMPLETE
+            return
+        }
+
+        _restoreState.value = ExtensionRestoreState.RESTORING
+        var anyFailed = false
+        for (plugin in candidates) {
+            try {
+                approveAndLoadPlugin(plugin.stableKey)
+                val updated = _plugins.value.firstOrNull { it.stableKey == plugin.stableKey }
+                if (updated?.loadState != CloudStreamPluginLoadState.LOADED &&
+                    updated?.loadState != CloudStreamPluginLoadState.FUNCTIONAL
+                ) {
+                    anyFailed = true
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                anyFailed = true
+                replacePlugin(
+                    plugin.copy(
+                        loadState = CloudStreamPluginLoadState.FAILED,
+                        lastError = "Auto-restore failed: ${t.message ?: t::class.java.simpleName}"
+                    )
+                )
+            }
+        }
+        _restoreState.value = if (anyFailed) {
+            ExtensionRestoreState.PARTIAL_FAILURE
+        } else {
+            ExtensionRestoreState.COMPLETE
+        }
+        refreshEngineStatus()
     }
 
     suspend fun refreshRepository(rawUrl: String) {
@@ -203,6 +273,7 @@ class CloudStreamRepositoryManager(
                             loadState = computedState,
                             stages = existing?.stages ?: CloudStreamPluginStages(),
                             userApproved = existing?.userApproved ?: false,
+                            autoRestoreEnabled = existing?.autoRestoreEnabled ?: false,
                             installedVersion = installedVersion,
                             hasUpdate = hasUpdate,
                             lastError = computedError
@@ -428,6 +499,7 @@ class CloudStreamRepositoryManager(
                         plugin.copy(
                             loadState = CloudStreamPluginLoadState.LOADED,
                             userApproved = true,
+                            autoRestoreEnabled = true,
                             stages = plugin.stages.copy(
                                 runtimeAvailable = CloudStreamStageStatus.PASS,
                                 pluginInitialized = CloudStreamStageStatus.PASS,
@@ -533,6 +605,7 @@ class CloudStreamRepositoryManager(
         if (plugin == null) return@withLock
         replacePlugin(
             plugin.copy(
+                autoRestoreEnabled = false,
                 loadState = if (plugin.isDownloaded && plugin.compatibility?.isCompatible == true) {
                     CloudStreamPluginLoadState.ARCHIVE_VALID
                 } else if (plugin.isDownloaded) {
@@ -567,6 +640,7 @@ class CloudStreamRepositoryManager(
                 actualSha256 = null,
                 hashVerified = null,
                 userApproved = false,
+                autoRestoreEnabled = false,
                 installedVersion = null,
                 hasUpdate = false,
                 compatibility = checker.checkMetadataOnly(plugin.apiVersion),
@@ -681,6 +755,7 @@ class CloudStreamRepositoryManager(
                     manifest = manifest,
                     compatibility = report,
                     userApproved = sp.userApproved,
+                    autoRestoreEnabled = sp.autoRestoreEnabled,
                     installedVersion = manifest?.version ?: sp.version,
                     loadState = if (hashOk != false && report.isCompatible) {
                         CloudStreamPluginLoadState.ARCHIVE_VALID
@@ -706,6 +781,9 @@ class CloudStreamRepositoryManager(
                 localFilePath = it.localFilePath!!,
                 sha256 = it.actualSha256,
                 userApproved = it.userApproved ||
+                    it.loadState == CloudStreamPluginLoadState.LOADED ||
+                    it.loadState == CloudStreamPluginLoadState.FUNCTIONAL,
+                autoRestoreEnabled = it.autoRestoreEnabled ||
                     it.loadState == CloudStreamPluginLoadState.LOADED ||
                     it.loadState == CloudStreamPluginLoadState.FUNCTIONAL
             )

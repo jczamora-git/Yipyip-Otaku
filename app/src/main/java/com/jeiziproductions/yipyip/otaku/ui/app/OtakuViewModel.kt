@@ -13,6 +13,7 @@ import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamEngineStatu
 import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamPluginEntry
 import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamRepo
 import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamRepositoryManager
+import com.jeiziproductions.yipyip.otaku.core.cloudstream.ExtensionRestoreState
 import com.jeiziproductions.yipyip.otaku.core.error.SourceError
 import com.jeiziproductions.yipyip.otaku.core.error.SourceErrorCategory
 import com.jeiziproductions.yipyip.otaku.core.error.SourceResult
@@ -97,6 +98,8 @@ data class OtakuAppState(
     val plugins: List<CloudStreamPluginEntry> = emptyList(),
     val engineStatus: CloudStreamEngineStatus = CloudStreamEngineStatus(),
     val isExtensionsBusy: Boolean = false,
+    val isRestoringExtensions: Boolean = false,
+    val extensionRestoreState: ExtensionRestoreState = ExtensionRestoreState.IDLE,
     val repoUrlInput: String = "",
 
     // Search
@@ -266,8 +269,13 @@ class OtakuViewModel(
 
     val uiState: StateFlow<OtakuAppState> = combine(
         localState,
-        combine(cloudStreamManager.repositories, cloudStreamManager.plugins, cloudStreamManager.isBusy) { r, p, b ->
-            Triple(r, p, b)
+        combine(
+            cloudStreamManager.repositories,
+            cloudStreamManager.plugins,
+            cloudStreamManager.isBusy,
+            cloudStreamManager.restoreState
+        ) { r, p, b, rs ->
+            CsTuple(r, p, b, rs)
         },
         combine(cloudStreamManager.engineStatus, router.registrySnapshot) { status, snap ->
             Pair(status, snap)
@@ -283,8 +291,8 @@ class OtakuViewModel(
         ) { histTriple, searches, prefs, animePrefsMap, subOffsets ->
             LibraryTuple(histTriple.first, histTriple.second, histTriple.third, searches, prefs, animePrefsMap, subOffsets)
         }
-    ) { local, csTriple, enginePair, lib ->
-        val (repos, plugins, csBusy) = csTriple
+    ) { local, cs, enginePair, lib ->
+        val (repos, plugins, csBusy, restoreState) = cs
         val (engineStatus, snap) = enginePair
         val animeSources = snap.animeDescriptors
         val selectedId = router.selectedSourceId.value
@@ -301,6 +309,8 @@ class OtakuViewModel(
             plugins = plugins,
             engineStatus = engineStatus,
             isExtensionsBusy = csBusy,
+            isRestoringExtensions = restoreState == ExtensionRestoreState.RESTORING,
+            extensionRestoreState = restoreState,
             savedAnime = lib.saved,
             watchHistory = lib.history,
             episodeProgress = lib.episodeProgress,
@@ -313,6 +323,13 @@ class OtakuViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = OtakuAppState()
+    )
+
+    private data class CsTuple(
+        val repos: List<CloudStreamRepo>,
+        val plugins: List<CloudStreamPluginEntry>,
+        val busy: Boolean,
+        val restoreState: ExtensionRestoreState
     )
 
     private data class LibraryTuple(
@@ -1734,16 +1751,7 @@ class OtakuViewModel(
      */
     fun restoreActiveExtensions() {
         viewModelScope.launch {
-            val snapshot = cloudStreamManager.plugins.value
-            val registered = uiState.value.animeSources.map { it.extensionPackage }.toSet()
-            snapshot.filter {
-                it.isDownloaded &&
-                    it.userApproved &&
-                    it.compatibility?.isCompatible == true &&
-                    "cloudstream.${it.stableKey}" !in registered
-            }.forEach { plugin ->
-                cloudStreamManager.approveAndLoadPlugin(plugin.stableKey)
-            }
+            cloudStreamManager.autoRestoreApprovedPlugins(forceRetry = true)
         }
     }
 
@@ -1983,7 +1991,7 @@ class OtakuViewModel(
         }
     }
 
-    fun savePlaybackProgress(positionMs: Long, durationMs: Long) {
+    fun savePlaybackProgress(positionMs: Long, durationMs: Long, watchTimeDeltaMs: Long = 0L) {
         val state = localState.value
         val anime = state.currentAnime ?: return
         val episode = state.activeEpisode ?: return
@@ -1991,12 +1999,27 @@ class OtakuViewModel(
         val sourceName = state.currentSourceName.ifBlank {
             state.animeSources.firstOrNull { it.id == anime.sourceId }?.name ?: anime.sourceId
         }
+        val anilistId = state.animeDetails?.anilistId ?: state.currentAniListMedia?.id
         libraryStore.recordProgress(
             anime = anime,
             sourceName = sourceName,
             episode = episode,
             positionMs = positionMs,
-            durationMs = durationMs
+            durationMs = durationMs,
+            anilistId = anilistId,
+            watchTimeDeltaMs = watchTimeDeltaMs
+        )
+    }
+
+    fun setEpisodeWatchedOverride(episode: AnimeEpisode, watched: Boolean) {
+        val state = localState.value
+        val anime = state.currentAnime ?: return
+        val anilistId = state.animeDetails?.anilistId ?: state.currentAniListMedia?.id
+        libraryStore.setEpisodeWatchedOverride(
+            anime = anime,
+            episode = episode,
+            watched = watched,
+            anilistId = anilistId
         )
     }
 

@@ -37,6 +37,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jeiziproductions.yipyip.otaku.BuildConfig
+import com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.PlayerPreferences
 import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuAdaptiveModal
@@ -93,6 +94,7 @@ fun SettingsScreen(
     val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
     var searchQuery by remember { mutableStateOf("") }
     var showSpeedPicker by remember { mutableStateOf(false) }
+    var showThresholdPicker by remember { mutableStateOf(false) }
     var pendingConfirm by remember { mutableStateOf<DestructiveSettingAction?>(null) }
     val q = searchQuery.trim()
 
@@ -101,6 +103,8 @@ fun SettingsScreen(
 
     val showSpeed = matches("playback", "speed", "default speed", "player")
     val showAutoplay = matches("playback", "autoplay", "auto-play", "next episode", "player")
+    val showAutoMark = matches("playback", "watched", "auto-mark", "completion", "mark watched", "progress")
+    val showThreshold = matches("playback", "watched", "threshold", "completion", "percent", "90%")
     val showSubtitles = matches("subtitle", "subtitles", "captions", "appearance", "position", "font", "color", "style")
     val showManageExt = matches("extensions", "sources", "plugins", "repositories", "manage")
     val showRestoreExt = matches("extensions", "sources", "restore", "active", "reload")
@@ -118,7 +122,7 @@ fun SettingsScreen(
     val showDevSection = prefs.developerModeEnabled &&
         matches("developer", "diagnostics", "logs", "testing", "backend", "engine", "disable")
 
-    val hasAnyMatch = showSpeed || showAutoplay || showSubtitles ||
+    val hasAnyMatch = showSpeed || showAutoplay || showAutoMark || showThreshold || showSubtitles ||
         showManageExt || showRestoreExt || showSourceHelp ||
         showLibrary || showSearchHist || showWatchHist || showMetaCache ||
         showUpdates || showGettingStarted || showGestures || showExtGuide || showTrouble ||
@@ -155,12 +159,13 @@ fun SettingsScreen(
         }
 
         // 1. PLAYBACK
-        if (showSpeed || showAutoplay) {
+        if (showSpeed || showAutoplay || showAutoMark || showThreshold) {
             item(key = "sec_playback") {
                 SettingsGroup(
                     title = "PLAYBACK",
                     modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                 ) {
+                    var rendered = false
                     if (showSpeed) {
                         SettingsRow(
                             icon = OtakuIcons.Play,
@@ -168,11 +173,10 @@ fun SettingsScreen(
                             trailingValue = "${prefs.defaultSpeed}x",
                             onClick = { showSpeedPicker = true }
                         )
-                    }
-                    if (showSpeed && showAutoplay) {
-                        SettingsInsetDivider()
+                        rendered = true
                     }
                     if (showAutoplay) {
+                        if (rendered) SettingsInsetDivider()
                         SettingsSwitchRow(
                             icon = OtakuIcons.SkipNext,
                             title = "Autoplay Next Episode",
@@ -181,6 +185,30 @@ fun SettingsScreen(
                             onCheckedChange = { checked ->
                                 onUpdatePlayerPrefs(prefs.copy(autoPlayNext = checked))
                             }
+                        )
+                        rendered = true
+                    }
+                    if (showAutoMark) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsSwitchRow(
+                            icon = OtakuIcons.Check,
+                            title = "Auto-mark Episodes as Watched",
+                            subtitle = "Mark watched when reaching threshold",
+                            checked = prefs.autoMarkWatched,
+                            onCheckedChange = { checked ->
+                                onUpdatePlayerPrefs(prefs.copy(autoMarkWatched = checked))
+                            }
+                        )
+                        rendered = true
+                    }
+                    if (showThreshold) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.History,
+                            title = "Completion Threshold",
+                            subtitle = "Progress needed to mark watched",
+                            trailingValue = "${prefs.watchedThresholdPercent}%",
+                            onClick = { showThresholdPicker = true }
                         )
                     }
                 }
@@ -474,6 +502,45 @@ fun SettingsScreen(
                         onClick = {
                             onUpdatePlayerPrefs(prefs.copy(defaultSpeed = speed))
                             showSpeedPicker = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // Completion Threshold Selector Modal
+    if (showThresholdPicker) {
+        OtakuAdaptiveModal(
+            title = "Completion Threshold",
+            subtitle = "Mark episodes watched once progress reaches this value",
+            onDismiss = { showThresholdPicker = false },
+            footer = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OtakuOutlinedButton(onClick = { showThresholdPicker = false }, compact = true) {
+                        Text("Close", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                EpisodeCompletionLogic.SUPPORTED_THRESHOLDS.forEach { threshold ->
+                    OtakuSelectionRow(
+                        title = if (threshold == EpisodeCompletionLogic.DEFAULT_THRESHOLD_PERCENT) "$threshold% (Default)" else "$threshold%",
+                        selected = prefs.watchedThresholdPercent == threshold,
+                        onClick = {
+                            onUpdatePlayerPrefs(prefs.copy(watchedThresholdPercent = threshold))
+                            showThresholdPicker = false
                         }
                     )
                 }

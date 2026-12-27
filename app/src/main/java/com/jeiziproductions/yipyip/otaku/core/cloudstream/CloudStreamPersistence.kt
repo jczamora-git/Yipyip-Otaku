@@ -20,7 +20,8 @@ class CloudStreamPersistence(context: Context) {
         val apiVersion: Int,
         val localFilePath: String,
         val sha256: String?,
-        val userApproved: Boolean
+        val userApproved: Boolean,
+        val autoRestoreEnabled: Boolean = false
     )
 
     fun saveRepoUrls(urls: List<String>) {
@@ -54,6 +55,7 @@ class CloudStreamPersistence(context: Context) {
                     put("localFilePath", p.localFilePath)
                     p.sha256?.let { put("sha256", it) }
                     put("userApproved", p.userApproved)
+                    put("autoRestoreEnabled", p.autoRestoreEnabled)
                 }
             )
         }
@@ -70,6 +72,14 @@ class CloudStreamPersistence(context: Context) {
                     val internalName = obj.optString("internalName")
                     val path = obj.optString("localFilePath")
                     if (internalName.isBlank() || path.isBlank()) continue
+                    val approved = obj.optBoolean("userApproved", false)
+                    // Backward-compatible migration: v1.0.0 entries without autoRestoreEnabled
+                    // default to userApproved so previously approved extensions auto-restore.
+                    val autoRestore = if (obj.has("autoRestoreEnabled")) {
+                        obj.optBoolean("autoRestoreEnabled", false)
+                    } else {
+                        approved
+                    }
                     add(
                         PersistedPlugin(
                             internalName = internalName,
@@ -78,7 +88,8 @@ class CloudStreamPersistence(context: Context) {
                             apiVersion = obj.optInt("apiVersion", 1),
                             localFilePath = path,
                             sha256 = obj.optString("sha256").takeIf { it.isNotBlank() },
-                            userApproved = obj.optBoolean("userApproved", false)
+                            userApproved = approved,
+                            autoRestoreEnabled = autoRestore
                         )
                     )
                 }

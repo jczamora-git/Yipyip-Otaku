@@ -92,6 +92,35 @@ data class CloudStreamPluginStages(
     val providerRegistered: CloudStreamStageStatus = CloudStreamStageStatus.PENDING
 )
 
+enum class ExtensionRestoreState {
+    IDLE,
+    RESTORING,
+    COMPLETE,
+    PARTIAL_FAILURE
+}
+
+/**
+ * Pure decision helper for extension auto-restore and duplicate provider prevention.
+ */
+object ExtensionRestoreDecision {
+    fun shouldRestore(
+        isDownloaded: Boolean,
+        userApproved: Boolean,
+        autoRestoreEnabled: Boolean,
+        isCompatible: Boolean,
+        alreadyRegistered: Boolean
+    ): Boolean {
+        return isDownloaded && userApproved && autoRestoreEnabled && isCompatible && !alreadyRegistered
+    }
+
+    fun hasDuplicateProvider(
+        sourceId: String,
+        registeredSourceIds: Set<String>
+    ): Boolean {
+        return sourceId.isBlank() || sourceId in registeredSourceIds
+    }
+}
+
 data class CloudStreamPluginEntry(
     val internalName: String,
     val name: String,
@@ -114,6 +143,7 @@ data class CloudStreamPluginEntry(
     val loadState: CloudStreamPluginLoadState = CloudStreamPluginLoadState.NOT_DOWNLOADED,
     val stages: CloudStreamPluginStages = CloudStreamPluginStages(),
     val userApproved: Boolean = false,
+    val autoRestoreEnabled: Boolean = false,
     val installedVersion: Int? = null,
     val hasUpdate: Boolean = false,
     val lastError: String? = null

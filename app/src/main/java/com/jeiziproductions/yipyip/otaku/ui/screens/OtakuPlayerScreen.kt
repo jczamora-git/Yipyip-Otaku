@@ -105,6 +105,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.SubtitleAppearancePrefs
 import com.jeiziproductions.yipyip.otaku.core.model.StreamCandidate
 import com.jeiziproductions.yipyip.otaku.core.model.StreamType
@@ -144,7 +145,7 @@ private const val DOUBLE_TAP_WINDOW_MS = 270L
 fun OtakuPlayerScreen(
     state: OtakuAppState,
     okHttpClient: OkHttpClient,
-    onSaveProgress: (positionMs: Long, durationMs: Long) -> Unit,
+    onSaveProgress: (positionMs: Long, durationMs: Long, watchTimeDeltaMs: Long) -> Unit,
     onSwitchStream: (stream: StreamCandidate, currentPositionMs: Long) -> Unit,
     onSaveQualityPref: (StreamCandidate) -> Unit,
     onSaveSubtitlePref: (language: String?, enabled: Boolean) -> Unit,
@@ -350,12 +351,23 @@ fun OtakuPlayerScreen(
         exoPlayer.trackSelectionParameters = builder.build()
     }
 
+    val lastWatchTickRef = remember(exoPlayer) { longArrayOf(0L) }
+    val accumulatedWatchRef = remember(exoPlayer) { longArrayOf(0L) }
+    fun flushProgress(positionMs: Long, durationMs: Long) {
+        val delta = accumulatedWatchRef[0]
+        accumulatedWatchRef[0] = 0L
+        lastWatchTickRef[0] = 0L
+        onSaveProgress(positionMs, durationMs, delta)
+    }
+
     DisposableEffect(exoPlayer, lifecycleOwner) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 isPlaying = playing
                 if (!playing) {
-                    onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                    flushProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                } else {
+                    lastWatchTickRef[0] = System.currentTimeMillis()
                 }
             }
 
@@ -365,10 +377,12 @@ fun OtakuPlayerScreen(
                     playerError = null
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
                 } else if (playbackState == Player.STATE_ENDED) {
-                    onSaveProgress(exoPlayer.duration.coerceAtLeast(0L), exoPlayer.duration.coerceAtLeast(0L))
+                    flushProgress(exoPlayer.duration.coerceAtLeast(0L), exoPlayer.duration.coerceAtLeast(0L))
                     if (state.playerPrefs.autoPlayNext && hasNextEpisode) {
                         onSelectEpisode(upNextList[currentIndex + 1])
                     }
+                } else if (playbackState == Player.STATE_BUFFERING || playbackState == Player.STATE_IDLE) {
+                    lastWatchTickRef[0] = 0L
                 }
             }
 
@@ -421,13 +435,13 @@ fun OtakuPlayerScreen(
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
                 exoPlayer.pause()
-                onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                flushProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             }
         }
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
 
         onDispose {
-            onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            flushProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -437,6 +451,26 @@ fun OtakuPlayerScreen(
     LaunchedEffect(exoPlayer) {
         var tick = 0
         while (true) {
+            val nowMs = System.currentTimeMillis()
+            val activelyPlaying = exoPlayer.isPlaying &&
+                exoPlayer.playbackState == Player.STATE_READY &&
+                !isBuffering &&
+                !isSeeking &&
+                activeGesture != OtakuGestureMode.PRECISE_SEEK
+            if (activelyPlaying) {
+                val delta = EpisodeCompletionLogic.computeValidWatchTimeDelta(
+                    lastTickMs = lastWatchTickRef[0],
+                    nowMs = nowMs,
+                    isPlaying = true,
+                    isBuffering = false,
+                    isSeeking = false
+                )
+                accumulatedWatchRef[0] += delta
+                lastWatchTickRef[0] = nowMs
+            } else {
+                lastWatchTickRef[0] = 0L
+            }
+
             if (!isSeeking && activeGesture != OtakuGestureMode.PRECISE_SEEK) {
                 currentPositionMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                 bufferedPositionMs = exoPlayer.bufferedPosition.coerceAtLeast(0L)
@@ -447,8 +481,8 @@ fun OtakuPlayerScreen(
                 }
             }
             tick++
-            if (tick % 10 == 0 && exoPlayer.isPlaying) {
-                onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            if (tick % 10 == 0 && activelyPlaying) {
+                flushProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
             }
             delay(450L)
         }
@@ -832,7 +866,7 @@ fun OtakuPlayerScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     IconButton(onClick = {
-                        onSaveProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                        flushProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
                         onBack()
                     }) {
                         Icon(
