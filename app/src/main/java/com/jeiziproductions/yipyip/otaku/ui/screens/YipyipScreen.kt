@@ -5,11 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -43,20 +41,19 @@ import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
 
 /**
  * Personal Yipyip Otaku hub (4th root dock destination).
- * Structure inspired by the original Yipyip page, rendered strictly in Yipyip Otaku's
- * AMOLED black monochrome design language.
+ * Redesigned for v1.1.0 with five primary actions:
+ * - 2-column grid: Extensions, Data, Update, About
+ * - Full-width card: App Settings
  */
 @Composable
 fun YipyipScreen(
     state: OtakuAppState,
     hasUpdateAvailable: Boolean = false,
-    onOpenLibrary: () -> Unit,
-    onOpenWatchHistory: () -> Unit,
     onOpenExtensions: () -> Unit,
-    onOpenSettings: () -> Unit,
+    onOpenData: () -> Unit,
     onOpenUpdates: () -> Unit,
-    onOpenHelp: () -> Unit,
-    onOpenAbout: () -> Unit
+    onOpenAbout: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val installedCount = remember(state.plugins) { state.plugins.count { it.isDownloaded } }
     val activeCount = remember(state.plugins, state.animeSources) {
@@ -64,8 +61,6 @@ fun YipyipScreen(
             plugin.isDownloaded && state.animeSources.any { it.extensionPackage == "cloudstream.${plugin.stableKey}" }
         }
     }
-    val savedCount = state.savedAnime.size
-    val historyCount = state.watchHistory.size
 
     LazyColumn(
         modifier = Modifier
@@ -112,7 +107,7 @@ fun YipyipScreen(
             }
         }
 
-        // 2. Main Hero Card (subtle cropped monochrome Y silhouette)
+        // 2. Hero Card (subtle cropped monochrome Y silhouette)
         item(key = "otaku_hub_hero") {
             Surface(
                 color = OtakuColors.Surface,
@@ -170,98 +165,116 @@ fun YipyipScreen(
             }
         }
 
-        // 3. YOUR SPACE (2-column bento grid)
-        item(key = "otaku_your_space") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                HubSectionLabel("YOUR SPACE")
+        // 3. Four Compact Navigation Tiles (2x2 grid)
+        item(key = "otaku_hub_grid") {
+            Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
                 ) {
-                    HubBentoCard(
-                        icon = OtakuIcons.LibraryShelf,
-                        title = "My Library",
-                        subtitle = "Your saved anime",
-                        countBadge = if (savedCount > 0) savedCount.toString() else null,
-                        onClick = onOpenLibrary,
+                    HubTile(
+                        icon = OtakuIcons.Extensions,
+                        title = "Extensions",
+                        subtitle = if (installedCount > 0) "$activeCount active" else "Manage sources",
+                        onClick = onOpenExtensions,
                         modifier = Modifier.weight(1f)
                     )
-                    HubBentoCard(
-                        icon = OtakuIcons.History,
-                        title = "Watch History",
-                        subtitle = "Pick up where you left off",
-                        countBadge = if (historyCount > 0) historyCount.toString() else null,
-                        onClick = onOpenWatchHistory,
+                    HubTile(
+                        icon = OtakuIcons.DataStats,
+                        title = "Data",
+                        subtitle = "Stats & activity",
+                        onClick = onOpenData,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                ) {
+                    HubTile(
+                        icon = OtakuIcons.Download,
+                        title = "Update",
+                        subtitle = if (hasUpdateAvailable) "Update ready" else "Check versions",
+                        badgeText = if (hasUpdateAvailable) "New" else null,
+                        onClick = onOpenUpdates,
+                        modifier = Modifier.weight(1f)
+                    )
+                    HubBrandTile(
+                        title = "About",
+                        subtitle = "Otaku info",
+                        onClick = onOpenAbout,
                         modifier = Modifier.weight(1f)
                     )
                 }
             }
         }
 
-        // 4. MANAGE YOUR OTAKU
-        item(key = "otaku_manage") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                HubSectionLabel("MANAGE YOUR OTAKU")
-                HubActionCard(
-                    icon = OtakuIcons.Extensions,
-                    title = "Extensions",
-                    subtitle = "Manage streaming sources",
-                    badgeText = if (installedCount > 0) "$installedCount · $activeCount active" else null,
-                    onClick = onOpenExtensions
-                )
-                HubActionCard(
-                    icon = OtakuIcons.Settings,
-                    title = "App Settings",
-                    subtitle = "Playback, subtitles and preferences",
-                    onClick = onOpenSettings
-                )
-                HubActionCard(
-                    icon = OtakuIcons.Download,
-                    title = "App Updates",
-                    subtitle = "Check for new versions",
-                    badgeText = if (hasUpdateAvailable) "Update available" else null,
-                    onClick = onOpenUpdates
-                )
-            }
-        }
-
-        // 5. HELP & ABOUT (2-column when width allows)
-        item(key = "otaku_help_about") {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                HubSectionLabel("HELP & ABOUT")
-                BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                    if (maxWidth >= 280.dp) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+        // 4. Full-width App Settings card
+        item(key = "otaku_hub_settings") {
+            Surface(
+                color = OtakuColors.Surface,
+                shape = RoundedCornerShape(OtakuMetrics.CardRadiusLarge),
+                border = BorderStroke(0.7.dp, OtakuColors.Border),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(OtakuMetrics.CardRadiusLarge))
+                    .clickable(onClick = onOpenSettings)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .padding(end = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(OtakuColors.SurfaceElevated),
+                            contentAlignment = Alignment.Center
                         ) {
-                            HubCompactTile(
-                                title = "Help & Guides",
-                                icon = OtakuIcons.Info,
-                                onClick = onOpenHelp,
-                                modifier = Modifier.weight(1f)
-                            )
-                            HubBrandTile(
-                                title = "About Otaku",
-                                onClick = onOpenAbout,
-                                modifier = Modifier.weight(1f)
+                            Icon(
+                                imageVector = OtakuIcons.Settings,
+                                contentDescription = null,
+                                tint = OtakuColors.TextPrimary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-                    } else {
-                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                            HubCompactTile(
-                                title = "Help & Guides",
-                                icon = OtakuIcons.Info,
-                                onClick = onOpenHelp,
-                                modifier = Modifier.fillMaxWidth()
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Text(
+                                text = "App Settings",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OtakuColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
-                            HubBrandTile(
-                                title = "About Otaku",
-                                onClick = onOpenAbout,
-                                modifier = Modifier.fillMaxWidth()
+                            Text(
+                                text = "Playback, subtitles & preferences",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
+                    Icon(
+                        imageVector = OtakuIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = OtakuColors.TextMuted,
+                        modifier = Modifier.size(OtakuMetrics.IconInline)
+                    )
                 }
             }
         }
@@ -269,25 +282,11 @@ fun YipyipScreen(
 }
 
 @Composable
-private fun HubSectionLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.labelSmall.copy(
-            fontSize = 11.sp,
-            letterSpacing = 0.8.sp
-        ),
-        fontWeight = FontWeight.SemiBold,
-        color = OtakuColors.TextMuted,
-        modifier = Modifier.padding(horizontal = OtakuMetrics.Space4)
-    )
-}
-
-@Composable
-private fun HubBentoCard(
+private fun HubTile(
     icon: ImageVector,
     title: String,
     subtitle: String,
-    countBadge: String? = null,
+    badgeText: String? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -301,7 +300,7 @@ private fun HubBentoCard(
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -314,11 +313,11 @@ private fun HubBentoCard(
                     tint = OtakuColors.TextPrimary,
                     modifier = Modifier.size(22.dp)
                 )
-                if (!countBadge.isNullOrBlank()) {
+                if (!badgeText.isNullOrBlank()) {
                     OtakuBadge(
-                        label = countBadge,
-                        color = OtakuColors.TextSecondary,
-                        background = OtakuColors.SurfaceElevated
+                        label = badgeText,
+                        color = OtakuColors.TextPrimary,
+                        background = OtakuColors.SurfaceHighlight
                     )
                 }
             }
@@ -335,7 +334,7 @@ private fun HubBentoCard(
                     text = subtitle,
                     style = MaterialTheme.typography.labelSmall,
                     color = OtakuColors.TextSecondary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -344,162 +343,47 @@ private fun HubBentoCard(
 }
 
 @Composable
-private fun HubActionCard(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    badgeText: String? = null,
-    onClick: () -> Unit
-) {
-    Surface(
-        color = OtakuColors.Surface,
-        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
-        border = BorderStroke(0.7.dp, OtakuColors.Border),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(OtakuMetrics.CardRadius))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(OtakuColors.SurfaceElevated),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = OtakuColors.TextPrimary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Text(
-                        text = title,
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.SemiBold,
-                        color = OtakuColors.TextPrimary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = subtitle,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OtakuColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                if (!badgeText.isNullOrBlank()) {
-                    OtakuBadge(
-                        label = badgeText,
-                        color = OtakuColors.TextSecondary,
-                        background = OtakuColors.SurfaceElevated
-                    )
-                }
-                Icon(
-                    imageVector = OtakuIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = OtakuColors.TextMuted,
-                    modifier = Modifier.size(OtakuMetrics.IconInline)
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HubCompactTile(
-    title: String,
-    icon: ImageVector,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Surface(
-        color = OtakuColors.Surface,
-        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
-        border = BorderStroke(0.7.dp, OtakuColors.Border),
-        modifier = modifier
-            .clip(RoundedCornerShape(OtakuMetrics.CardRadius))
-            .clickable(onClick = onClick)
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = OtakuColors.TextPrimary,
-                modifier = Modifier.size(20.dp)
-            )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = OtakuColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-        }
-    }
-}
-
-@Composable
 private fun HubBrandTile(
     title: String,
+    subtitle: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         color = OtakuColors.Surface,
-        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+        shape = RoundedCornerShape(OtakuMetrics.CardRadiusLarge),
         border = BorderStroke(0.7.dp, OtakuColors.Border),
         modifier = modifier
-            .clip(RoundedCornerShape(OtakuMetrics.CardRadius))
+            .clip(RoundedCornerShape(OtakuMetrics.CardRadiusLarge))
             .clickable(onClick = onClick)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Icon(
                 painter = painterResource(id = R.drawable.ic_yipyip_otaku),
                 contentDescription = null,
                 tint = OtakuColors.TextPrimary,
-                modifier = Modifier.size(20.dp)
+                modifier = Modifier.size(22.dp)
             )
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = OtakuColors.TextPrimary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OtakuColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OtakuColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
     }
 }

@@ -1,0 +1,138 @@
+package com.jeiziproductions.yipyip.otaku.core
+
+import com.jeiziproductions.yipyip.otaku.core.home.HomeSectionId
+import com.jeiziproductions.yipyip.otaku.core.home.HomeSectionOrdering
+import com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
+import com.jeiziproductions.yipyip.otaku.core.library.EpisodeProgressEntry
+import com.jeiziproductions.yipyip.otaku.core.settings.SettingsDestination
+import com.jeiziproductions.yipyip.otaku.core.settings.SettingsSearchIndex
+import com.jeiziproductions.yipyip.otaku.ui.screens.formatWatchTime
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class Phase2InterfaceAndDataTest {
+
+    @Test
+    fun `home sorting moves items cleanly and preserves list immutability`() {
+        val original = HomeSectionId.DEFAULT_ORDER
+        val moved = HomeSectionOrdering.moveItem(original, 0, 2)
+        assertEquals(HomeSectionId.CONTINUE_WATCHING, original[0])
+        assertEquals(HomeSectionId.CONTINUE_WATCHING, moved[2])
+        assertEquals(original.size, moved.size)
+        assertFalse(HomeSectionOrdering.isDefault(moved))
+        assertTrue(HomeSectionOrdering.isDefault(original))
+    }
+
+    @Test
+    fun `persisted home order round trips and ignores invalid or duplicate ids`() {
+        val custom = listOf(
+            HomeSectionId.EXPLORE,
+            HomeSectionId.TOP_RATED,
+            HomeSectionId.TRENDING,
+            HomeSectionId.SEASONAL,
+            HomeSectionId.CONTINUE_WATCHING
+        )
+        val raw = HomeSectionOrdering.serialize(custom)
+        assertEquals(custom, HomeSectionOrdering.deserialize(raw))
+
+        val noisy = HomeSectionOrdering.normalize(
+            listOf("top_rated", "unknown_section", "top_rated", "trending")
+        )
+        assertEquals(HomeSectionId.TOP_RATED, noisy[0])
+        assertEquals(HomeSectionId.TRENDING, noisy[1])
+        assertEquals(HomeSectionId.DEFAULT_ORDER.size, noisy.size)
+        assertEquals(HomeSectionId.DEFAULT_ORDER.toSet(), noisy.toSet())
+    }
+
+    @Test
+    fun `home section ids are unique and stable`() {
+        val ids = HomeSectionId.entries.map { it.stableId }
+        assertEquals(ids.size, ids.toSet().size)
+        assertTrue(ids.all { it.isNotBlank() && it == it.lowercase() })
+    }
+
+    @Test
+    fun `home ordering accommodates newly introduced default sections automatically`() {
+        val oldSaved = listOf(
+            HomeSectionId.TRENDING.stableId,
+            HomeSectionId.EXPLORE.stableId
+        )
+        val normalized = HomeSectionOrdering.normalize(oldSaved)
+        assertEquals(HomeSectionId.TRENDING, normalized[0])
+        assertEquals(HomeSectionId.EXPLORE, normalized[1])
+        assertTrue(normalized.contains(HomeSectionId.CONTINUE_WATCHING))
+        assertTrue(normalized.contains(HomeSectionId.SEASONAL))
+        assertTrue(normalized.contains(HomeSectionId.TOP_RATED))
+    }
+
+    @Test
+    fun `settings search matches labels descriptions keywords and nested options`() {
+        val speedHits = SettingsSearchIndex.search("playback speed", developerModeEnabled = false)
+        assertEquals(SettingsDestination.PLAYBACK_SPEED, speedHits.first().destination)
+
+        val opacityHits = SettingsSearchIndex.search("opacity", developerModeEnabled = false)
+        assertTrue(opacityHits.any { it.destination == SettingsDestination.SUBTITLE_APPEARANCE })
+
+        val thresholdHits = SettingsSearchIndex.search("90%", developerModeEnabled = false)
+        assertTrue(thresholdHits.any { it.destination == SettingsDestination.COMPLETION_THRESHOLD })
+
+        val restoreHits = SettingsSearchIndex.search("restore approved", developerModeEnabled = false)
+        assertTrue(restoreHits.any { it.destination == SettingsDestination.RESTORE_EXTENSIONS })
+
+        val noHits = SettingsSearchIndex.search("xyzzynonexistent123", developerModeEnabled = false)
+        assertTrue(noHits.isEmpty())
+    }
+
+    @Test
+    fun `settings search hides developer destinations when developer mode is off`() {
+        val hidden = SettingsSearchIndex.search("diagnostics", developerModeEnabled = false)
+        assertFalse(hidden.any { it.destination == SettingsDestination.DEVELOPER_DIAGNOSTICS })
+
+        val visible = SettingsSearchIndex.search("diagnostics", developerModeEnabled = true)
+        assertTrue(visible.any { it.destination == SettingsDestination.DEVELOPER_DIAGNOSTICS })
+    }
+
+    @Test
+    fun `all settings destinations are mapped in search index`() {
+        val indexed = SettingsSearchIndex.ENTRIES.map { it.destination }.toSet()
+        assertEquals(SettingsDestination.entries.toSet(), indexed)
+    }
+
+    @Test
+    fun `manual watched override takes precedence over playback progress`() {
+        val forcedUnwatched = EpisodeProgressEntry(
+            episodeId = "ep1",
+            animeId = "a1",
+            sourceId = "cloudstream:ext:Src",
+            positionMs = 950_000L,
+            durationMs = 1_000_000L,
+            isWatched = true,
+            manualOverride = false
+        )
+        assertFalse(forcedUnwatched.isCompleted)
+
+        val forcedWatched = EpisodeProgressEntry(
+            episodeId = "ep2",
+            animeId = "a1",
+            sourceId = "cloudstream:ext:Src",
+            positionMs = 100_000L,
+            durationMs = 1_000_000L,
+            isWatched = false,
+            manualOverride = true
+        )
+        assertTrue(forcedWatched.isCompleted)
+        assertTrue(EpisodeCompletionLogic.resolveWatchedState(false, true, false))
+        assertFalse(EpisodeCompletionLogic.resolveWatchedState(true, false, true))
+    }
+
+    @Test
+    fun `watch time formatter handles zero subminute minutes and hours`() {
+        assertEquals("0m", formatWatchTime(0L))
+        assertEquals("<1m", formatWatchTime(30_000L))
+        assertEquals("15m", formatWatchTime(15 * 60_000L))
+        assertEquals("2h", formatWatchTime(120 * 60_000L))
+        assertEquals("1h 25m", formatWatchTime(85 * 60_000L))
+    }
+}

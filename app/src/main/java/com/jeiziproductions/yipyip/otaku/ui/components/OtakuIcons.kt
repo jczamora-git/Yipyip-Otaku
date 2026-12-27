@@ -396,4 +396,90 @@ object OtakuIcons {
             }
         }
     }
+
+    /** Horizontal reorder/list lines icon for Edit Home (not a filter/slider icon). */
+    val ReorderList: ImageVector by lazy {
+        roundedIcon("ReorderList") {
+            path(stroke = stroke, strokeLineWidth = 1.95f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 6.5f); lineTo(20f, 6.5f)
+                moveTo(4f, 12f); lineTo(16f, 12f)
+                moveTo(4f, 17.5f); lineTo(20f, 17.5f)
+            }
+        }
+    }
+
+    val DragHandle: ImageVector by lazy {
+        roundedIcon("DragHandle") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round) {
+                moveTo(6f, 9f); lineTo(18f, 9f)
+                moveTo(6f, 15f); lineTo(18f, 15f)
+            }
+        }
+    }
+
+    val DataStats: ImageVector by lazy {
+        roundedIcon("DataStats") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 20f); lineTo(20f, 20f)
+                moveTo(7f, 16f); lineTo(7f, 11f)
+                moveTo(12f, 16f); lineTo(12f, 6f)
+                moveTo(17f, 16f); lineTo(17f, 9f)
+            }
+        }
+    }
+
+    val MoreVertical: ImageVector by lazy {
+        roundedIcon("MoreVertical") {
+            path(fill = stroke) {
+                moveTo(12f, 5.2f); arcTo(1.5f, 1.5f, 0f, true, true, 11.99f, 5.2f); close()
+                moveTo(12f, 10.5f); arcTo(1.5f, 1.5f, 0f, true, true, 11.99f, 10.5f); close()
+                moveTo(12f, 15.8f); arcTo(1.5f, 1.5f, 0f, true, true, 11.99f, 15.8f); close()
+            }
+        }
+    }
+
+    val CheckCircle: ImageVector by lazy {
+        roundedIcon("CheckCircle") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3.5f); arcTo(8.5f, 8.5f, 0f, true, true, 11.99f, 3.5f); close()
+                moveTo(8.4f, 12.2f); lineTo(11f, 14.8f); lineTo(15.8f, 9.4f)
+            }
+        }
+    }
+
+    val CircleOutline: ImageVector by lazy {
+        roundedIcon("CircleOutline") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3.8f); arcTo(8.2f, 8.2f, 0f, true, true, 11.99f, 3.8f); close()
+            }
+        }
+    }
+
+    val Sparkle: ImageVector by lazy {
+        roundedIcon("Sparkle") {
+            path(stroke = stroke, strokeLineWidth = 1.85f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3.5f); lineTo(14.1f, 9.9f); lineTo(20.5f, 12f); lineTo(14.1f, 14.1f); lineTo(12f, 20.5f); lineTo(9.9f, 14.1f); lineTo(3.5f, 12f); lineTo(9.9f, 9.9f); close()
+            }
+        }
+    }
+
+    val Bell: ImageVector by lazy {
+        roundedIcon("Bell") {
+            path(stroke = stroke, strokeLineWidth = 1.85f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(18f, 15.5f); lineTo(18f, 10.5f)
+                arcTo(6f, 6f, 0f, true, false, 6f, 10.5f)
+                lineTo(6f, 15.5f); lineTo(4f, 17.5f); lineTo(20f, 17.5f); close()
+                moveTo(10f, 19.5f); arcTo(2f, 2f, 0f, false, false, 14f, 19.5f)
+            }
+        }
+    }
+
+    val Clock: ImageVector by lazy {
+        roundedIcon("Clock") {
+            path(stroke = stroke, strokeLineWidth = 1.85f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 3.8f); arcTo(8.2f, 8.2f, 0f, true, true, 11.99f, 3.8f); close()
+                moveTo(12f, 7.6f); lineTo(12f, 12.2f); lineTo(15.2f, 14f)
+            }
+        }
+    }
 }

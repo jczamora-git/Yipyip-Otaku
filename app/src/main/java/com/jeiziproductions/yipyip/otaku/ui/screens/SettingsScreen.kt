@@ -39,6 +39,8 @@ import androidx.compose.ui.unit.dp
 import com.jeiziproductions.yipyip.otaku.BuildConfig
 import com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.PlayerPreferences
+import com.jeiziproductions.yipyip.otaku.core.settings.SettingsDestination
+import com.jeiziproductions.yipyip.otaku.core.settings.SettingsSearchIndex
 import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuAdaptiveModal
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuEmptyState
@@ -93,40 +95,86 @@ fun SettingsScreen(
     val prefs = state.playerPrefs
     val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
     var searchQuery by remember { mutableStateOf("") }
+    var highlightedId by remember { mutableStateOf<String?>(null) }
     var showSpeedPicker by remember { mutableStateOf(false) }
     var showThresholdPicker by remember { mutableStateOf(false) }
     var pendingConfirm by remember { mutableStateOf<DestructiveSettingAction?>(null) }
     val q = searchQuery.trim()
+    val isSearching = q.isNotEmpty()
 
-    fun matches(vararg terms: String): Boolean =
-        q.isEmpty() || terms.any { it.contains(q, ignoreCase = true) }
+    val searchResults = remember(q, prefs.developerModeEnabled) {
+        SettingsSearchIndex.search(query = q, developerModeEnabled = prefs.developerModeEnabled)
+    }
+    val matchedDestinations = remember(searchResults) {
+        searchResults.map { it.destination }.toSet()
+    }
 
-    val showSpeed = matches("playback", "speed", "default speed", "player")
-    val showAutoplay = matches("playback", "autoplay", "auto-play", "next episode", "player")
-    val showAutoMark = matches("playback", "watched", "auto-mark", "completion", "mark watched", "progress")
-    val showThreshold = matches("playback", "watched", "threshold", "completion", "percent", "90%")
-    val showSubtitles = matches("subtitle", "subtitles", "captions", "appearance", "position", "font", "color", "style")
-    val showManageExt = matches("extensions", "sources", "plugins", "repositories", "manage")
-    val showRestoreExt = matches("extensions", "sources", "restore", "active", "reload")
-    val showSourceHelp = matches("extensions", "sources", "troubleshooting", "error", "help")
-    val showLibrary = matches("library", "data", "manage library", "saved", "favorites")
-    val showSearchHist = matches("library", "data", "history", "clear search", "search history")
-    val showWatchHist = matches("library", "data", "history", "clear watch", "watch history")
-    val showMetaCache = matches("library", "data", "cache", "metadata", "anilist", "clear cache")
-    val showGettingStarted = matches("help", "guides", "getting started", "start", "tutorial")
-    val showGestures = matches("help", "guides", "player gestures", "gestures", "controls", "seek")
-    val showExtGuide = matches("help", "guides", "extension setup", "install", "approve", "load")
-    val showTrouble = matches("help", "guides", "troubleshooting", "fix", "issues")
-    val showAbout = matches("about", "version", "yipyip", "licenses", "github", "jeizi")
-    val showUpdates = matches("update", "updates", "release", "releases", "version", "automatic", "github", "check")
-    val showDevSection = prefs.developerModeEnabled &&
-        matches("developer", "diagnostics", "logs", "testing", "backend", "engine", "disable")
+    fun show(dest: SettingsDestination): Boolean = !isSearching || dest in matchedDestinations
 
-    val hasAnyMatch = showSpeed || showAutoplay || showAutoMark || showThreshold || showSubtitles ||
-        showManageExt || showRestoreExt || showSourceHelp ||
-        showLibrary || showSearchHist || showWatchHist || showMetaCache ||
-        showUpdates || showGettingStarted || showGestures || showExtGuide || showTrouble ||
-        showAbout || showDevSection
+    val showSpeed = show(SettingsDestination.PLAYBACK_SPEED)
+    val showAutoplay = show(SettingsDestination.AUTOPLAY)
+    val showAutoMark = show(SettingsDestination.AUTO_MARK_WATCHED)
+    val showThreshold = show(SettingsDestination.COMPLETION_THRESHOLD)
+    val showSubtitles = show(SettingsDestination.SUBTITLE_APPEARANCE)
+    val showManageExt = show(SettingsDestination.MANAGE_EXTENSIONS)
+    val showRestoreExt = show(SettingsDestination.RESTORE_EXTENSIONS)
+    val showSourceHelp = show(SettingsDestination.SOURCE_TROUBLESHOOTING)
+    val showLibrary = show(SettingsDestination.MANAGE_LIBRARY)
+    val showSearchHist = show(SettingsDestination.CLEAR_SEARCH_HISTORY)
+    val showWatchHist = show(SettingsDestination.CLEAR_WATCH_HISTORY)
+    val showMetaCache = show(SettingsDestination.CLEAR_METADATA_CACHE)
+    val showAutoUpdates = show(SettingsDestination.AUTO_CHECK_UPDATES)
+    val showCheckUpdates = show(SettingsDestination.CHECK_UPDATES)
+    val showVersion = show(SettingsDestination.INSTALLED_VERSION)
+    val showUpdates = showAutoUpdates || showCheckUpdates || showVersion
+    val showGettingStarted = show(SettingsDestination.HELP_GETTING_STARTED)
+    val showGestures = show(SettingsDestination.HELP_PLAYER_GESTURES)
+    val showExtGuide = show(SettingsDestination.HELP_EXTENSION_SETUP)
+    val showTrouble = show(SettingsDestination.HELP_TROUBLESHOOTING)
+    val showAbout = show(SettingsDestination.ABOUT)
+    val showDevDiag = prefs.developerModeEnabled && show(SettingsDestination.DEVELOPER_DIAGNOSTICS)
+    val showDevLogs = prefs.developerModeEnabled && show(SettingsDestination.EXTENSION_LOGS)
+    val showDevBackend = prefs.developerModeEnabled && show(SettingsDestination.BACKEND_TESTING)
+    val showDevDisable = prefs.developerModeEnabled && show(SettingsDestination.DISABLE_DEVELOPER_MODE)
+    val showDevSection = showDevDiag || showDevLogs || showDevBackend || showDevDisable
+
+    fun handleSearchJump(dest: SettingsDestination, id: String) {
+        highlightedId = id
+        when (dest) {
+            SettingsDestination.PLAYBACK_SPEED -> showSpeedPicker = true
+            SettingsDestination.COMPLETION_THRESHOLD -> showThresholdPicker = true
+            SettingsDestination.SUBTITLE_APPEARANCE -> onOpenSubtitleSettings()
+            SettingsDestination.MANAGE_EXTENSIONS -> onOpenExtensions()
+            SettingsDestination.RESTORE_EXTENSIONS -> {
+                onRestoreActiveExtensions()
+                Toast.makeText(context, "Restoring approved extensions...", Toast.LENGTH_SHORT).show()
+            }
+            SettingsDestination.SOURCE_TROUBLESHOOTING -> onOpenHelp(HelpTopic.TROUBLESHOOTING)
+            SettingsDestination.MANAGE_LIBRARY -> onOpenLibrary()
+            SettingsDestination.CLEAR_SEARCH_HISTORY -> pendingConfirm = DestructiveSettingAction.CLEAR_SEARCH_HISTORY
+            SettingsDestination.CLEAR_WATCH_HISTORY -> pendingConfirm = DestructiveSettingAction.CLEAR_WATCH_HISTORY
+            SettingsDestination.CLEAR_METADATA_CACHE -> pendingConfirm = DestructiveSettingAction.CLEAR_METADATA_CACHE
+            SettingsDestination.CHECK_UPDATES -> onCheckForUpdates()
+            SettingsDestination.HELP_GETTING_STARTED -> onOpenHelp(HelpTopic.GETTING_STARTED)
+            SettingsDestination.HELP_PLAYER_GESTURES -> onOpenHelp(HelpTopic.PLAYER_GESTURES)
+            SettingsDestination.HELP_EXTENSION_SETUP -> onOpenHelp(HelpTopic.EXTENSION_SETUP)
+            SettingsDestination.HELP_TROUBLESHOOTING -> onOpenHelp(HelpTopic.TROUBLESHOOTING)
+            SettingsDestination.ABOUT -> onOpenAbout()
+            SettingsDestination.DEVELOPER_DIAGNOSTICS,
+            SettingsDestination.EXTENSION_LOGS,
+            SettingsDestination.BACKEND_TESTING -> onOpenDiagnostics()
+            SettingsDestination.DISABLE_DEVELOPER_MODE -> {
+                onDisableDeveloperMode()
+                Toast.makeText(context, "Developer mode disabled", Toast.LENGTH_SHORT).show()
+            }
+            SettingsDestination.AUTOPLAY,
+            SettingsDestination.AUTO_MARK_WATCHED,
+            SettingsDestination.AUTO_CHECK_UPDATES,
+            SettingsDestination.INSTALLED_VERSION -> {
+                searchQuery = ""
+            }
+        }
+    }
 
     LazyColumn(
         modifier = Modifier
@@ -140,22 +188,56 @@ fun SettingsScreen(
                 OtakuPageHeader(title = "Settings", onBack = onBack)
                 OtakuSearchField(
                     value = searchQuery,
-                    onValueChange = { searchQuery = it },
+                    onValueChange = {
+                        searchQuery = it
+                        highlightedId = null
+                    },
                     placeholder = "Search settings...",
                     modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                 )
             }
         }
 
-        if (!hasAnyMatch) {
+        if (isSearching && searchResults.isEmpty()) {
             item(key = "settings_empty") {
                 OtakuEmptyState(
                     title = "No matching settings",
-                    description = "Try searching for playback, subtitles, extensions, library, or help.",
+                    description = "Try searching for playback, subtitles, extensions, library, updates, or help.",
                     icon = OtakuIcons.Search,
                     modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                 )
             }
+        }
+
+        if (isSearching && searchResults.isNotEmpty()) {
+            item(key = "settings_search_results") {
+                SettingsGroup(
+                    title = "SEARCH RESULTS (${searchResults.size})",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    searchResults.forEachIndexed { idx, entry ->
+                        if (idx > 0) SettingsSimpleDivider()
+                        val valueLabel = when (entry.destination) {
+                            SettingsDestination.PLAYBACK_SPEED -> "${prefs.defaultSpeed}x"
+                            SettingsDestination.COMPLETION_THRESHOLD -> "${prefs.watchedThresholdPercent}%"
+                            SettingsDestination.AUTOPLAY -> if (prefs.autoPlayNext) "On" else "Off"
+                            SettingsDestination.AUTO_MARK_WATCHED -> if (prefs.autoMarkWatched) "On" else "Off"
+                            SettingsDestination.AUTO_CHECK_UPDATES -> if (autoCheckUpdates) "On" else "Off"
+                            SettingsDestination.INSTALLED_VERSION -> "v${BuildConfig.VERSION_NAME}"
+                            else -> null
+                        }
+                        SettingsRow(
+                            title = entry.title,
+                            subtitle = "${entry.section} · ${entry.description}",
+                            trailingValue = valueLabel,
+                            highlighted = highlightedId == entry.id,
+                            onClick = { handleSearchJump(entry.destination, entry.id) }
+                        )
+                    }
+                }
+            }
+            item { Spacer(Modifier.height(OtakuMetrics.Space12)) }
+            return@LazyColumn
         }
 
         // 1. PLAYBACK
@@ -687,12 +769,14 @@ private fun SettingsRow(
     subtitle: String? = null,
     trailingValue: String? = null,
     icon: ImageVector? = null,
+    highlighted: Boolean = false,
     onClick: (() -> Unit)?
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            .then(if (highlighted) Modifier.background(OtakuColors.SurfaceHighlight) else Modifier)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .padding(horizontal = OtakuMetrics.CardPadding, vertical = 10.dp),
         horizontalArrangement = Arrangement.SpaceBetween,

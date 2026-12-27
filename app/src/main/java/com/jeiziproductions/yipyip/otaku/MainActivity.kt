@@ -38,6 +38,7 @@ import com.jeiziproductions.yipyip.otaku.ui.screens.AboutOtakuScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.AiringCalendarScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.AnimeDetailsScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.BrowseResultsScreen
+import com.jeiziproductions.yipyip.otaku.ui.screens.DataDashboardScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.DiscoverySeeAllScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.ExtensionsScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.GenresScreen
@@ -314,6 +315,63 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
         return
     }
 
+    if (overlay == OtakuOverlay.DataRoute) {
+        val viewingStats = remember(state.savedAnime, state.watchHistory, state.episodeProgress) {
+            vm.computeViewingStats()
+        }
+        DataDashboardScreen(
+            state = state,
+            stats = viewingStats,
+            onBack = { vm.navigateBack() },
+            onOpenRecommendations = vm::openRecommendations,
+            onOpenWatchlistReminders = vm::openWatchlistReminders,
+            onOpenWatchHistory = { vm.openLibraryCategory(LibraryCategory.HISTORY) },
+            onOpenLibrary = { vm.selectTab(OtakuTab.LIBRARY) },
+            onOpenHistoryEntry = { entry ->
+                vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
+            }
+        )
+        return
+    }
+
+    if (overlay == OtakuOverlay.RecommendationsRoute) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(OtakuColors.Background)
+        ) {
+            OtakuPageHeader(
+                title = "Recommendations",
+                onBack = { vm.navigateBack() }
+            )
+            com.jeiziproductions.yipyip.otaku.ui.components.OtakuEmptyState(
+                title = "Recommendations",
+                description = "Personalized recommendations are loading in the next update.",
+                modifier = Modifier.padding(com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics.ScreenHorizontal)
+            )
+        }
+        return
+    }
+
+    if (overlay == OtakuOverlay.WatchlistRemindersRoute) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(OtakuColors.Background)
+        ) {
+            OtakuPageHeader(
+                title = "Watchlist Reminders",
+                onBack = { vm.navigateBack() }
+            )
+            com.jeiziproductions.yipyip.otaku.ui.components.OtakuEmptyState(
+                title = "Watchlist Reminders",
+                description = "Smart watchlist reminders are loading in the next update.",
+                modifier = Modifier.padding(com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics.ScreenHorizontal)
+            )
+        }
+        return
+    }
+
     if (overlay == OtakuOverlay.AboutRoute) {
         AboutOtakuScreen(
             developerModeEnabled = state.playerPrefs.developerModeEnabled,
@@ -356,6 +414,7 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
             onSelectEpisode = { ep, dub, season ->
                 vm.resolveEpisode(ep, dubFilter = dub, seasonFilter = season)
             },
+            onSetEpisodeWatchedOverride = vm::setEpisodeWatchedOverride,
             onRetryEpisodes = vm::retryLoadEpisodes,
             onLoadExtension = vm::loadExtensionForCurrentAnime,
             onOpenExtensions = vm::openExtensionsFromDetails,
@@ -395,7 +454,8 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
                         onOpenSeeAll = vm::openSeeAll,
                         onOpenGenre = vm::openGenres,
                         onOpenAiringCalendar = vm::openAiringCalendar,
-                        onRefreshDiscovery = vm::refreshDiscovery
+                        onRefreshDiscovery = vm::refreshDiscovery,
+                        onSaveHomeSectionOrder = vm::saveHomeSectionOrder
                     )
                     OtakuTab.SEARCH -> SearchScreen(
                         state = state,
@@ -421,13 +481,11 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
                     OtakuTab.YIPYIP -> YipyipScreen(
                         state = state,
                         hasUpdateAvailable = hasUpdateAvailable,
-                        onOpenLibrary = { vm.selectTab(OtakuTab.LIBRARY) },
-                        onOpenWatchHistory = { vm.openLibraryCategory(LibraryCategory.HISTORY) },
                         onOpenExtensions = vm::openExtensions,
-                        onOpenSettings = vm::openSettings,
+                        onOpenData = vm::openData,
                         onOpenUpdates = { updateVm.openUpdateSheet(app) },
-                        onOpenHelp = { vm.openHelp(com.jeiziproductions.yipyip.otaku.ui.screens.HelpTopic.GETTING_STARTED) },
-                        onOpenAbout = vm::openAbout
+                        onOpenAbout = vm::openAbout,
+                        onOpenSettings = vm::openSettings
                     )
                 }
             }

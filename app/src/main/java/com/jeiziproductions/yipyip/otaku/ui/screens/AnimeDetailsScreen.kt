@@ -119,6 +119,7 @@ fun AnimeDetailsScreen(
     onSelectAlternateSourceMatch: (AnimeSummary, String) -> Unit,
     onOpenRecommendation: (AnimeSummary, String) -> Unit,
     onSelectEpisode: (AnimeEpisode, dubFilter: String?, seasonFilter: Int?) -> Unit,
+    onSetEpisodeWatchedOverride: (AnimeEpisode, Boolean) -> Unit = { _, _ -> },
     onRetryEpisodes: () -> Unit,
     onLoadExtension: () -> Unit = {},
     onOpenExtensions: () -> Unit = {},
@@ -161,6 +162,7 @@ fun AnimeDetailsScreen(
     var expandSynopsis by remember(anime.id) { mutableStateOf(false) }
     var showStatusSheet by remember { mutableStateOf(false) }
     var showTroubleshootingSheet by remember { mutableStateOf(false) }
+    var episodeActionTarget by remember { mutableStateOf<AnimeEpisode?>(null) }
     // 0 = Info, 1 = Watch (defaults to Watch when a playable CloudStream source is loaded)
     val defaultTab = if (isAniListOnly) 0 else 1
     var selectedTab by remember(anime.id) { mutableIntStateOf(defaultTab) }
@@ -792,15 +794,30 @@ fun AnimeDetailsScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = if (state.episodesError != null || state.episodesErrorInfo != null) {
-                                        "Episodes"
-                                    } else {
-                                        "Episodes (${visibleEpisodes.size})"
-                                    },
-                                    style = MaterialTheme.typography.titleLarge,
-                                    color = OtakuColors.TextPrimary
-                                )
+                                val watchedCountInView = remember(visibleEpisodes, state.episodeProgress, history) {
+                                    visibleEpisodes.count { ep ->
+                                        val prog = state.episodeProgress[ep.id]
+                                        prog?.isCompleted ?: (history?.episodeId == ep.id && history.isCompleted)
+                                    }
+                                }
+                                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text(
+                                        text = if (state.episodesError != null || state.episodesErrorInfo != null) {
+                                            "Episodes"
+                                        } else {
+                                            "Episodes (${visibleEpisodes.size})"
+                                        },
+                                        style = MaterialTheme.typography.titleLarge,
+                                        color = OtakuColors.TextPrimary
+                                    )
+                                    if (watchedCountInView > 0 && visibleEpisodes.isNotEmpty() && state.episodesError == null && state.episodesErrorInfo == null) {
+                                        Text(
+                                            text = "$watchedCountInView of ${visibleEpisodes.size} watched",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OtakuColors.TextSecondary
+                                        )
+                                    }
+                                }
                                 if (state.isLoadingEpisodes) {
                                     CircularProgressIndicator(
                                         color = OtakuColors.Accent,
@@ -992,24 +1009,82 @@ fun AnimeDetailsScreen(
                                     }
                                     if (isCompleted || progressFraction > 0f) {
                                         Text(
-                                            text = if (isCompleted) "Watched" else "${(progressFraction * 100).toInt()}% watched",
+                                            text = when {
+                                                isCompleted && epProgress?.manualOverride != null -> "Watched"
+                                                isCompleted -> "Watched"
+                                                else -> "In Progress · ${(progressFraction * 100).toInt()}%"
+                                            },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = if (isCompleted) OtakuColors.StatusSuccess else OtakuColors.TextPrimary
                                         )
                                     }
                                 }
 
-                                Icon(
-                                    imageVector = if (isCompleted) OtakuIcons.Check else OtakuIcons.Play,
-                                    contentDescription = if (isCompleted) "Watched" else "Play episode",
+                                OtakuIconButton(
+                                    onClick = { episodeActionTarget = ep },
+                                    icon = if (isCompleted) OtakuIcons.CheckCircle else OtakuIcons.MoreVertical,
+                                    contentDescription = if (isCompleted) "Episode watched options" else "Episode options",
                                     tint = if (isCompleted) OtakuColors.StatusSuccess else OtakuColors.TextSecondary,
-                                    modifier = Modifier
-                                        .padding(end = 4.dp)
-                                        .size(OtakuMetrics.IconAction)
+                                    containerColor = Color.Transparent,
+                                    visualSize = 36.dp,
+                                    touchTargetSize = 42.dp,
+                                    iconSize = 20.dp
                                 )
                             }
                         }
                     }
+                }
+            }
+        }
+
+        // Episode watched override action sheet
+        episodeActionTarget?.let { targetEp ->
+            val targetProgress = state.episodeProgress[targetEp.id]
+            val targetIsWatched = targetProgress?.isCompleted
+                ?: (history?.episodeId == targetEp.id && history.isCompleted)
+            val targetTitle = targetEp.displayTitle?.takeIf { it.isNotBlank() } ?: targetEp.name
+            OtakuAdaptiveModal(
+                title = targetTitle,
+                subtitle = when {
+                    targetIsWatched && targetProgress?.manualOverride == true -> "Manually marked watched"
+                    targetIsWatched -> "Marked watched"
+                    targetProgress != null && targetProgress.progressFraction > 0f ->
+                        "In Progress · ${(targetProgress.progressFraction * 100).toInt()}%"
+                    else -> "Not watched yet"
+                },
+                onDismiss = { episodeActionTarget = null }
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(
+                            start = OtakuMetrics.ScreenHorizontal,
+                            end = OtakuMetrics.ScreenHorizontal,
+                            bottom = OtakuMetrics.Space16
+                        ),
+                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)
+                ) {
+                    OtakuSelectionRow(
+                        title = "Play Episode",
+                        selected = false,
+                        onClick = {
+                            episodeActionTarget = null
+                            onSelectEpisode(targetEp, selectedDub, selectedSeason)
+                        }
+                    )
+                    OtakuSelectionRow(
+                        title = if (targetIsWatched) "Mark Unwatched" else "Mark Watched",
+                        subtitle = if (targetIsWatched) {
+                            "Overrides automatic completion; keeps resume position"
+                        } else {
+                            "Updates viewing stats without changing list status"
+                        },
+                        selected = targetIsWatched,
+                        onClick = {
+                            onSetEpisodeWatchedOverride(targetEp, !targetIsWatched)
+                            episodeActionTarget = null
+                        }
+                    )
                 }
             }
         }

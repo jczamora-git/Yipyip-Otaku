@@ -1,6 +1,8 @@
 package com.jeiziproductions.yipyip.otaku.core.library
 
 import android.content.Context
+import com.jeiziproductions.yipyip.otaku.core.home.HomeSectionId
+import com.jeiziproductions.yipyip.otaku.core.home.HomeSectionOrdering
 import com.jeiziproductions.yipyip.otaku.core.model.AnimeEpisode
 import com.jeiziproductions.yipyip.otaku.core.model.AnimeSummary
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -237,6 +239,25 @@ class OtakuLibraryStore(context: Context) {
     // Verified provider links: anilistId -> ProviderSourceLink (AUTO or MANUAL)
     private val _anilistProviderLinks = MutableStateFlow(loadAniListProviderLinks())
     val anilistProviderLinks: StateFlow<Map<Int, ProviderSourceLink>> = _anilistProviderLinks.asStateFlow()
+
+    private val _homeSectionOrder = MutableStateFlow(loadHomeSectionOrder())
+    val homeSectionOrder: StateFlow<List<HomeSectionId>> = _homeSectionOrder.asStateFlow()
+
+    fun saveHomeSectionOrder(order: List<HomeSectionId>) {
+        val normalized = HomeSectionOrdering.normalize(order.map { it.stableId })
+        _homeSectionOrder.value = normalized
+        prefs.edit().putString(KEY_HOME_SECTION_ORDER, HomeSectionOrdering.serialize(normalized)).apply()
+    }
+
+    fun resetHomeSectionOrder() {
+        _homeSectionOrder.value = HomeSectionId.DEFAULT_ORDER
+        prefs.edit().remove(KEY_HOME_SECTION_ORDER).apply()
+    }
+
+    private fun loadHomeSectionOrder(): List<HomeSectionId> {
+        val raw = prefs.getString(KEY_HOME_SECTION_ORDER, null)
+        return HomeSectionOrdering.deserialize(raw)
+    }
 
     fun getCachedAniListId(animeId: String): Int? = _anilistMappings.value[animeId]
 
@@ -882,12 +903,6 @@ class OtakuLibraryStore(context: Context) {
                     put("positionMs", e.positionMs)
                     put("durationMs", e.durationMs)
                     put("updatedAtMs", e.updatedAtMs)
-                    put("isWatched", e.isWatched)
-                    if (e.manualOverride != null) put("manualOverride", e.manualOverride) else put("manualOverride", JSONObject.NULL)
-                    e.watchedAtMs?.let { put("watchedAtMs", it) }
-                    e.anilistId?.let { put("anilistId", it) }
-                    e.episodeNumber?.let { put("episodeNumber", it.toDouble()) }
-                    put("actualWatchTimeMs", e.actualWatchTimeMs)
                 }
             )
         }
@@ -1186,6 +1201,7 @@ class OtakuLibraryStore(context: Context) {
         private const val KEY_ANILIST_MAP = "anilist_mappings"
         private const val KEY_ANILIST_LINKS = "anilist_provider_links"
         private const val KEY_SUB_OFFSETS = "subtitle_offsets"
+        private const val KEY_HOME_SECTION_ORDER = "home_section_order"
         private const val MAX_HISTORY = 100
         private const val MAX_EPISODE_PROGRESS = 500
         private const val MAX_SEARCH_HISTORY = 12

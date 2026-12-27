@@ -17,6 +17,7 @@ import com.jeiziproductions.yipyip.otaku.core.cloudstream.ExtensionRestoreState
 import com.jeiziproductions.yipyip.otaku.core.error.SourceError
 import com.jeiziproductions.yipyip.otaku.core.error.SourceErrorCategory
 import com.jeiziproductions.yipyip.otaku.core.error.SourceResult
+import com.jeiziproductions.yipyip.otaku.core.home.HomeSectionId
 import com.jeiziproductions.yipyip.otaku.core.library.AnimePlaybackPreferences
 import com.jeiziproductions.yipyip.otaku.core.library.EpisodeProgressEntry
 import com.jeiziproductions.yipyip.otaku.core.library.LibraryStatus
@@ -26,6 +27,7 @@ import com.jeiziproductions.yipyip.otaku.core.library.PlayerPreferences
 import com.jeiziproductions.yipyip.otaku.core.library.ProviderSourceLink
 import com.jeiziproductions.yipyip.otaku.core.library.SavedAnimeEntry
 import com.jeiziproductions.yipyip.otaku.core.library.SubtitleAppearancePrefs
+import com.jeiziproductions.yipyip.otaku.core.library.ViewingStats
 import com.jeiziproductions.yipyip.otaku.core.library.WatchHistoryEntry
 import com.jeiziproductions.yipyip.otaku.core.matching.AutoMatchOutcome
 import com.jeiziproductions.yipyip.otaku.core.matching.SourceMatcher
@@ -68,6 +70,9 @@ sealed interface OtakuOverlay {
     data object SettingsRoute : OtakuOverlay
     data object SubtitleSettingsRoute : OtakuOverlay
     data object AboutRoute : OtakuOverlay
+    data object DataRoute : OtakuOverlay
+    data object RecommendationsRoute : OtakuOverlay
+    data object WatchlistRemindersRoute : OtakuOverlay
     data class HelpRoute(val topic: com.jeiziproductions.yipyip.otaku.ui.screens.HelpTopic) : OtakuOverlay
 }
 
@@ -206,7 +211,8 @@ data class OtakuAppState(
     val episodeProgress: Map<String, EpisodeProgressEntry> = emptyMap(),
     val playerPrefs: PlayerPreferences = PlayerPreferences(),
     val currentAnimePlaybackPrefs: AnimePlaybackPreferences = AnimePlaybackPreferences(),
-    val subtitleOffsets: Map<String, Long> = emptyMap()
+    val subtitleOffsets: Map<String, Long> = emptyMap(),
+    val homeSectionOrder: List<HomeSectionId> = HomeSectionId.DEFAULT_ORDER
 ) {
     val activeOverlay: OtakuOverlay? get() = overlayStack.lastOrNull()
     val continueWatching: List<WatchHistoryEntry> get() = watchHistory.filterNot { it.isCompleted }
@@ -281,15 +287,29 @@ class OtakuViewModel(
             Pair(status, snap)
         },
         combine(
-            combine(libraryStore.savedAnime, libraryStore.watchHistory, libraryStore.episodeProgress) { s, h, ep ->
-                Triple(s, h, ep)
+            combine(
+                libraryStore.savedAnime,
+                libraryStore.watchHistory,
+                libraryStore.episodeProgress,
+                libraryStore.homeSectionOrder
+            ) { s, h, ep, order ->
+                HistAndOrder(s, h, ep, order)
             },
             libraryStore.searchHistory,
             libraryStore.playerPrefs,
             libraryStore.animePlaybackPrefs,
             libraryStore.subtitleOffsets
-        ) { histTriple, searches, prefs, animePrefsMap, subOffsets ->
-            LibraryTuple(histTriple.first, histTriple.second, histTriple.third, searches, prefs, animePrefsMap, subOffsets)
+        ) { histBundle, searches, prefs, animePrefsMap, subOffsets ->
+            LibraryTuple(
+                histBundle.saved,
+                histBundle.history,
+                histBundle.episodeProgress,
+                histBundle.homeOrder,
+                searches,
+                prefs,
+                animePrefsMap,
+                subOffsets
+            )
         }
     ) { local, cs, enginePair, lib ->
         val (repos, plugins, csBusy, restoreState) = cs
@@ -317,12 +337,20 @@ class OtakuViewModel(
             searchHistory = lib.searches,
             playerPrefs = lib.prefs,
             currentAnimePlaybackPrefs = activeAnimePrefs,
-            subtitleOffsets = lib.subtitleOffsets
+            subtitleOffsets = lib.subtitleOffsets,
+            homeSectionOrder = lib.homeOrder
         )
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000L),
         initialValue = OtakuAppState()
+    )
+
+    private data class HistAndOrder(
+        val saved: List<SavedAnimeEntry>,
+        val history: List<WatchHistoryEntry>,
+        val episodeProgress: Map<String, EpisodeProgressEntry>,
+        val homeOrder: List<HomeSectionId>
     )
 
     private data class CsTuple(
@@ -336,6 +364,7 @@ class OtakuViewModel(
         val saved: List<SavedAnimeEntry>,
         val history: List<WatchHistoryEntry>,
         val episodeProgress: Map<String, EpisodeProgressEntry>,
+        val homeOrder: List<HomeSectionId>,
         val searches: List<String>,
         val prefs: PlayerPreferences,
         val animePrefsMap: Map<String, AnimePlaybackPreferences>,
@@ -1726,6 +1755,40 @@ class OtakuViewModel(
             )
         }
     }
+
+    fun openData() {
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.DataRoute } + OtakuOverlay.DataRoute
+            )
+        }
+    }
+
+    fun openRecommendations() {
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.RecommendationsRoute } + OtakuOverlay.RecommendationsRoute
+            )
+        }
+    }
+
+    fun openWatchlistReminders() {
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.WatchlistRemindersRoute } + OtakuOverlay.WatchlistRemindersRoute
+            )
+        }
+    }
+
+    fun saveHomeSectionOrder(order: List<HomeSectionId>) {
+        libraryStore.saveHomeSectionOrder(order)
+    }
+
+    fun resetHomeSectionOrder() {
+        libraryStore.resetHomeSectionOrder()
+    }
+
+    fun computeViewingStats(): ViewingStats = libraryStore.computeViewingStats()
 
     fun openHelp(topic: com.jeiziproductions.yipyip.otaku.ui.screens.HelpTopic) {
         localState.update {

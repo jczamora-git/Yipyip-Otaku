@@ -24,7 +24,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -33,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import com.jeiziproductions.yipyip.otaku.core.anilist.ANILIST_GENRES
 import com.jeiziproductions.yipyip.otaku.core.anilist.AniListCatalogCategory
 import com.jeiziproductions.yipyip.otaku.core.anilist.AniListMedia
+import com.jeiziproductions.yipyip.otaku.core.home.HomeSectionId
 import com.jeiziproductions.yipyip.otaku.core.library.WatchHistoryEntry
 import com.jeiziproductions.yipyip.otaku.ui.app.AniListFeedState
 import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
@@ -78,11 +82,13 @@ fun HomeScreen(
     onOpenSeeAll: (AniListCatalogCategory) -> Unit,
     onOpenGenre: (String) -> Unit,
     onOpenAiringCalendar: () -> Unit,
-    onRefreshDiscovery: () -> Unit
+    onRefreshDiscovery: () -> Unit,
+    onSaveHomeSectionOrder: (List<HomeSectionId>) -> Unit = {}
 ) {
     val activeSource = state.selectedSource
     val continueWatching = state.continueWatching
     val updatedFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
+    var showEditHomeSheet by remember { mutableStateOf(false) }
 
     PullToRefreshBox(
         isRefreshing = state.isRefreshingDiscovery,
@@ -98,24 +104,36 @@ fun HomeScreen(
             contentPadding = PaddingValues(top = OtakuMetrics.Space12, bottom = OtakuMetrics.Space32),
             verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space24)
         ) {
-            // A. Header
+            // A. Fixed Header with Edit Home button
             item(key = "header") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = OtakuMetrics.ScreenHorizontal),
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.Bottom
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    OtakuBrandMark()
-                    if (state.lastDiscoveryUpdatedMs > 0L) {
-                        Text(
-                            text = updatedFmt.format(Date(state.lastDiscoveryUpdatedMs)),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = OtakuColors.TextMuted,
-                            modifier = Modifier.padding(bottom = 3.dp)
-                        )
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        OtakuBrandMark()
+                        if (state.lastDiscoveryUpdatedMs > 0L) {
+                            Text(
+                                text = "Updated ${updatedFmt.format(Date(state.lastDiscoveryUpdatedMs))}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextMuted
+                            )
+                        }
                     }
+                    OtakuIconButton(
+                        onClick = { showEditHomeSheet = true },
+                        icon = OtakuIcons.ReorderList,
+                        contentDescription = "Edit Home",
+                        tint = OtakuColors.TextPrimary,
+                        containerColor = OtakuColors.Surface,
+                        borderColor = OtakuColors.Border,
+                        visualSize = 38.dp,
+                        touchTargetSize = 44.dp,
+                        iconSize = 19.dp
+                    )
                 }
             }
 
@@ -172,45 +190,117 @@ fun HomeScreen(
                 }
             }
 
-            // C. Continue Watching (only shown when local history exists)
-            if (continueWatching.isNotEmpty()) {
-                item(key = "continue_watching") {
-                    Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
-                        OtakuSectionHeader(
-                            title = "Continue Watching",
-                            actionLabel = "See All",
-                            onAction = { onOpenLibrary(6) },
-                            modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                        )
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
-                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
-                        ) {
-                            items(continueWatching.take(12), key = { it.animeId }) { entry ->
-                                Box(modifier = Modifier.width(ContinuePosterWidth)) {
-                                    OtakuPosterCard(
-                                        title = entry.animeTitle,
-                                        posterUrl = entry.thumbnailUrl,
-                                        subtitle = entry.episodeName,
-                                        badge = entry.sourceName,
-                                        progressFraction = entry.progressFraction,
-                                        variant = OtakuPosterVariant.CONTINUE_WATCHING,
-                                        onClick = { onOpenHistoryDetails(entry) },
-                                        modifier = Modifier.fillMaxWidth()
+            // Reorderable Home sections driven by persisted HomeSectionId order
+            for (sectionId in state.homeSectionOrder) {
+                when (sectionId) {
+                    HomeSectionId.CONTINUE_WATCHING -> {
+                        if (continueWatching.isNotEmpty()) {
+                            item(key = sectionId.stableId) {
+                                Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
+                                    OtakuSectionHeader(
+                                        title = "Continue Watching",
+                                        actionLabel = "See All",
+                                        onAction = { onOpenLibrary(6) },
+                                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                                     )
-                                    OtakuIconButton(
-                                        onClick = { onResumeHistory(entry) },
-                                        icon = OtakuIcons.Play,
-                                        contentDescription = "Resume ${entry.animeTitle}",
-                                        tint = OtakuColors.TextPrimary,
-                                        containerColor = OtakuColors.Background.copy(alpha = 0.78f),
-                                        borderColor = OtakuColors.BorderStrong,
-                                        visualSize = 30.dp,
-                                        touchTargetSize = 38.dp,
-                                        iconSize = 14.dp,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(4.dp)
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                                    ) {
+                                        items(continueWatching.take(12), key = { it.animeId }) { entry ->
+                                            Box(modifier = Modifier.width(ContinuePosterWidth)) {
+                                                OtakuPosterCard(
+                                                    title = entry.animeTitle,
+                                                    posterUrl = entry.thumbnailUrl,
+                                                    subtitle = entry.episodeName,
+                                                    badge = entry.sourceName,
+                                                    progressFraction = entry.progressFraction,
+                                                    variant = OtakuPosterVariant.CONTINUE_WATCHING,
+                                                    onClick = { onOpenHistoryDetails(entry) },
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                                OtakuIconButton(
+                                                    onClick = { onResumeHistory(entry) },
+                                                    icon = OtakuIcons.Play,
+                                                    contentDescription = "Resume ${entry.animeTitle}",
+                                                    tint = OtakuColors.TextPrimary,
+                                                    containerColor = OtakuColors.Background.copy(alpha = 0.78f),
+                                                    borderColor = OtakuColors.BorderStrong,
+                                                    visualSize = 30.dp,
+                                                    touchTargetSize = 38.dp,
+                                                    iconSize = 14.dp,
+                                                    modifier = Modifier
+                                                        .align(Alignment.TopEnd)
+                                                        .padding(4.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    HomeSectionId.TRENDING -> {
+                        item(key = sectionId.stableId) {
+                            DiscoveryCarouselSection(
+                                title = "Trending Now",
+                                feed = state.trendingFeed,
+                                onSeeAll = { onOpenSeeAll(AniListCatalogCategory.TRENDING) },
+                                onItemClick = onOpenAniListAnime,
+                                onRetry = onRefreshDiscovery
+                            )
+                        }
+                    }
+
+                    HomeSectionId.SEASONAL -> {
+                        item(key = sectionId.stableId) {
+                            DiscoveryCarouselSection(
+                                title = state.seasonalLabel.ifBlank { "This Season" },
+                                feed = state.seasonalFeed,
+                                onSeeAll = { onOpenSeeAll(AniListCatalogCategory.SEASONAL) },
+                                onItemClick = onOpenAniListAnime,
+                                onRetry = onRefreshDiscovery
+                            )
+                        }
+                    }
+
+                    HomeSectionId.TOP_RATED -> {
+                        item(key = sectionId.stableId) {
+                            DiscoveryCarouselSection(
+                                title = "Top Rated",
+                                feed = state.topRatedFeed,
+                                onSeeAll = { onOpenSeeAll(AniListCatalogCategory.TOP_RATED) },
+                                onItemClick = onOpenAniListAnime,
+                                onRetry = onRefreshDiscovery
+                            )
+                        }
+                    }
+
+                    HomeSectionId.EXPLORE -> {
+                        item(key = sectionId.stableId) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = OtakuMetrics.ScreenHorizontal),
+                                verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)
+                            ) {
+                                OtakuSectionHeader(title = "Explore")
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                                ) {
+                                    ExploreNavCard(
+                                        title = "Genres",
+                                        subtitle = "Filter by one or more",
+                                        onClick = { onOpenGenre(ANILIST_GENRES.first()) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    ExploreNavCard(
+                                        title = "Calendar",
+                                        subtitle = "Next 7 days airing",
+                                        onClick = onOpenAiringCalendar,
+                                        modifier = Modifier.weight(1f)
                                     )
                                 }
                             }
@@ -218,69 +308,18 @@ fun HomeScreen(
                     }
                 }
             }
-
-            // D. Trending Now
-            item(key = "trending") {
-                DiscoveryCarouselSection(
-                    title = "Trending Now",
-                    feed = state.trendingFeed,
-                    onSeeAll = { onOpenSeeAll(AniListCatalogCategory.TRENDING) },
-                    onItemClick = onOpenAniListAnime,
-                    onRetry = onRefreshDiscovery
-                )
-            }
-
-            // E. This Season
-            item(key = "seasonal") {
-                DiscoveryCarouselSection(
-                    title = state.seasonalLabel.ifBlank { "This Season" },
-                    feed = state.seasonalFeed,
-                    onSeeAll = { onOpenSeeAll(AniListCatalogCategory.SEASONAL) },
-                    onItemClick = onOpenAniListAnime,
-                    onRetry = onRefreshDiscovery
-                )
-            }
-
-            // F. Top Rated
-            item(key = "top_rated") {
-                DiscoveryCarouselSection(
-                    title = "Top Rated",
-                    feed = state.topRatedFeed,
-                    onSeeAll = { onOpenSeeAll(AniListCatalogCategory.TOP_RATED) },
-                    onItemClick = onOpenAniListAnime,
-                    onRetry = onRefreshDiscovery
-                )
-            }
-
-            // G. Explore (two balanced, intentional cards)
-            item(key = "explore") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OtakuMetrics.ScreenHorizontal),
-                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)
-                ) {
-                    OtakuSectionHeader(title = "Explore")
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
-                    ) {
-                        ExploreNavCard(
-                            title = "Genres",
-                            subtitle = "Filter by one or more",
-                            onClick = { onOpenGenre(ANILIST_GENRES.first()) },
-                            modifier = Modifier.weight(1f)
-                        )
-                        ExploreNavCard(
-                            title = "Calendar",
-                            subtitle = "Next 7 days airing",
-                            onClick = onOpenAiringCalendar,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                }
-            }
         }
+    }
+
+    if (showEditHomeSheet) {
+        EditHomeSheet(
+            currentOrder = state.homeSectionOrder,
+            onSave = { updated ->
+                onSaveHomeSectionOrder(updated)
+                showEditHomeSheet = false
+            },
+            onDismiss = { showEditHomeSheet = false }
+        )
     }
 }
 
