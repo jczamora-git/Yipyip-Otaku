@@ -65,21 +65,15 @@ class OnboardingStore(context: Context) {
     /**
      * Silently grandfathers existing v1.0.0 users so they are never forced into
      * first-launch onboarding, while preserving their ability to reopen it in Settings.
+     * Does not pre-acknowledge [currentVersionName] so the What's New sheet can display
+     * once on a qualifying version upgrade.
      */
     fun grandfatherExistingUser(currentVersionName: String) {
         if (_state.value.isFinished) return
-        val next = _state.value.copy(
-            completed = true,
-            lastAcknowledgedVersion = _state.value.lastAcknowledgedVersion.ifBlank { currentVersionName }
-        )
+        val next = _state.value.copy(completed = true)
         _state.value = next
         prefs.edit()
             .putBoolean(KEY_COMPLETED, true)
-            .apply {
-                if (next.lastAcknowledgedVersion.isNotBlank() && !prefs.contains(KEY_LAST_ACK_VERSION)) {
-                    putString(KEY_LAST_ACK_VERSION, next.lastAcknowledgedVersion)
-                }
-            }
             .apply()
     }
 

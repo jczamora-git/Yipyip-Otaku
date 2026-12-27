@@ -4,6 +4,31 @@ All notable changes to **Yipyip Otaku** (`com.jeiziproductions.yipyip.otaku`) ar
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`vMAJOR.MINOR.PATCH`).
 
+## [1.1.0] - Unreleased
+
+**Personalization & Experience Update** (pending release).
+
+### Added
+- **Persistent extension auto-restore**: Previously approved and enabled CloudStream extensions restore automatically across app restarts while respecting manual unloads and trust approvals.
+- **Automatic episode completion tracking**: Configurable completion thresholds (80% / 90% / 95%), canonical episode deduplication across sub/dub and alternate sources, actual watch-time tracking, and manual `Mark Watched` / `Mark Unwatched` overrides.
+- **Viewing statistics and Data dashboard**: Local-first `Data` hub showing `Episodes Watched`, `Anime Completed`, `Currently Watching`, `Total Watch Time`, `Last Watched Episode`, `Recently Watched`, `Watching Activity`, `Watchlist Overview`, and permanent navigation entries.
+- **Searchable App Settings**: Live ranked search across setting labels, descriptions, sections, and nested keywords, including all new recommendation, reminder, and onboarding settings.
+- **Customizable Home section ordering**: Top-right **Edit Home** button with drag-and-drop sorting, persistence via stable section IDs, automatic accommodation of new sections, and `Reset to Default`.
+- **Personalized anime recommendations**: Local-first `For You` and `Because You Watched` rails on Home and a permanent `Recommendations` page (`For You`, `Because...`, `Interested`) driven by viewing history, favorites, genres, and AniList community recommendations.
+- **Recommendation feedback**: Overflow menu actions for `Interested`, reversible `Not for me`, and duplicate-safe `Save to Watchlist`, plus a Preferences sheet to restore hidden titles.
+- **Surprise Recommendations**: Occasional idle-Home monochrome suggestion sheet with 7-day cooldown, once-per-session limit, neutral dismissal, and toggle in App Settings.
+- **Smart Watchlist Reminders**: Permanent `Watchlist Reminders` page for inactive `Watching` and unstarted `Plan to Watch` entries with snooze (7 / 30 / 60 days), `Mark On Hold`, `Don't Remind Me`, configurable thresholds, and optional WorkManager weekly notifications (OFF by default).
+- **First-launch onboarding & recommended extension setup**: Four-step monochrome walkthrough reusing the existing CloudStream extension manager with explicit approval before installing curated sources (`RaghavAnime`, `GoTaku`, `AniKotoAnime`, `AniChan`, `ReAnime`), per-extension progress, partial failure retry, and real installed vs. active counts.
+- **What's New experience**: Version-gated, dismissible update highlights sheet shown once after qualifying version upgrades and accessible from App Settings.
+
+### Changed
+- **Redesigned Yipyip personal hub**: Preserves the monochrome Y hero branding and 4-tab floating dock with a compact 2×2 tile grid (`Extensions`, `Data`, `Update`, `About`) and full-width `App Settings` card.
+
+### Fixed
+- Fixed `OtakuLibraryStore.persistWatchHistory()` referencing `EpisodeProgressEntry`-only fields.
+- Cleared transient onboarding install statuses after completion so real `Active` / `Installed` / `Failed` states are always shown.
+- Updated `HomeSectionOrdering` round-trip test coverage for newly added `For You` and `Because You Watched` sections.
+
 ## [1.0.0] - Unreleased
 
 First public stable release of **Yipyip Otaku**.

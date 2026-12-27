@@ -635,7 +635,7 @@ fun SettingsScreen(
                         if (rendered) SettingsSimpleDivider()
                         SettingsRow(
                             title = "What's New",
-                            subtitle = "View v1.1.0 Personalization & Experience highlights",
+                            subtitle = "View v${BuildConfig.VERSION_NAME} highlights and changes",
                             onClick = onShowWhatsNew
                         )
                     }

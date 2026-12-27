@@ -30,15 +30,33 @@ class Phase2InterfaceAndDataTest {
         val custom = listOf(
             HomeSectionId.EXPLORE,
             HomeSectionId.TOP_RATED,
+            HomeSectionId.BECAUSE_YOU_WATCHED,
             HomeSectionId.TRENDING,
+            HomeSectionId.FOR_YOU,
             HomeSectionId.SEASONAL,
             HomeSectionId.CONTINUE_WATCHING
         )
         val raw = HomeSectionOrdering.serialize(custom)
         assertEquals(custom, HomeSectionOrdering.deserialize(raw))
 
+        // Legacy v1.1 Phase 2 saved order (before For You / Because You Watched were added)
+        // must preserve its saved positions and safely append newly introduced sections.
+        val legacyCustom = listOf(
+            HomeSectionId.EXPLORE,
+            HomeSectionId.TOP_RATED,
+            HomeSectionId.TRENDING,
+            HomeSectionId.SEASONAL,
+            HomeSectionId.CONTINUE_WATCHING
+        )
+        val legacyRaw = HomeSectionOrdering.serialize(legacyCustom)
+        val expectedUpgraded = legacyCustom + listOf(
+            HomeSectionId.FOR_YOU,
+            HomeSectionId.BECAUSE_YOU_WATCHED
+        )
+        assertEquals(expectedUpgraded, HomeSectionOrdering.deserialize(legacyRaw))
+
         val noisy = HomeSectionOrdering.normalize(
-            listOf("top_rated", "unknown_section", "top_rated", "trending")
+            listOf("top_rated", "unknown_section", "top_rated", "trending", "  ")
         )
         assertEquals(HomeSectionId.TOP_RATED, noisy[0])
         assertEquals(HomeSectionId.TRENDING, noisy[1])
