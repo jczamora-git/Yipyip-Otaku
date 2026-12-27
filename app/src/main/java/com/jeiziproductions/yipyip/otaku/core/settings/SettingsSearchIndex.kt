@@ -21,6 +21,10 @@ enum class SettingsDestination {
     PERSONALIZED_RECOMMENDATIONS,
     SURPRISE_RECOMMENDATIONS,
     MANAGE_RECOMMENDATIONS,
+    WATCHLIST_NOTIFICATIONS,
+    WATCHING_REMINDER_THRESHOLD,
+    PLAN_TO_WATCH_REMINDER_THRESHOLD,
+    REMINDER_FREQUENCY,
     AUTO_CHECK_UPDATES,
     CHECK_UPDATES,
     INSTALLED_VERSION,
@@ -176,6 +180,39 @@ object SettingsSearchIndex {
             title = "Manage Recommendation Preferences",
             description = "Review Interested items or restore Not for me titles",
             keywords = listOf("recommendations", "preferences", "interested", "not for me", "feedback", "undo", "reset", "rejected")
+        ),
+        // WATCHLIST REMINDERS
+        SettingsSearchEntry(
+            id = "watchlist_notifications",
+            destination = SettingsDestination.WATCHLIST_NOTIFICATIONS,
+            section = "WATCHLIST REMINDERS",
+            title = "Watchlist Notifications",
+            description = "Optional weekly reminder notifications for saved anime",
+            keywords = listOf("reminders", "notifications", "watchlist", "alerts", "push", "nudge", "post_notifications")
+        ),
+        SettingsSearchEntry(
+            id = "watching_reminder_threshold",
+            destination = SettingsDestination.WATCHING_REMINDER_THRESHOLD,
+            section = "WATCHLIST REMINDERS",
+            title = "Watching Inactivity Threshold",
+            description = "Days before reminding about unfinished anime (14 / 30 / 60)",
+            keywords = listOf("reminders", "watching", "inactivity", "threshold", "days", "14", "30", "60")
+        ),
+        SettingsSearchEntry(
+            id = "ptw_reminder_threshold",
+            destination = SettingsDestination.PLAN_TO_WATCH_REMINDER_THRESHOLD,
+            section = "WATCHLIST REMINDERS",
+            title = "Plan to Watch Threshold",
+            description = "Days before reminding about unstarted saved anime (30 / 60 / 90)",
+            keywords = listOf("reminders", "plan to watch", "inactivity", "threshold", "days", "30", "60", "90")
+        ),
+        SettingsSearchEntry(
+            id = "reminder_frequency",
+            destination = SettingsDestination.REMINDER_FREQUENCY,
+            section = "WATCHLIST REMINDERS",
+            title = "Reminder Frequency",
+            description = "Maximum notification frequency (at most once per week)",
+            keywords = listOf("reminders", "frequency", "cooldown", "weekly", "spam", "interval")
         ),
         // UPDATE
         SettingsSearchEntry(

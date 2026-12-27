@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import com.jeiziproductions.yipyip.otaku.BuildConfig
 import com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.PlayerPreferences
+import com.jeiziproductions.yipyip.otaku.core.reminders.ReminderPreferences
 import com.jeiziproductions.yipyip.otaku.core.settings.SettingsDestination
 import com.jeiziproductions.yipyip.otaku.core.settings.SettingsSearchIndex
 import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
@@ -93,7 +94,11 @@ fun SettingsScreen(
     onSetPersonalizedRecs: (Boolean) -> Unit = {},
     onSetSurpriseRecs: (Boolean) -> Unit = {},
     onUndoRejectedRec: (Int) -> Unit = {},
-    onClearRecFeedback: () -> Unit = {}
+    onClearRecFeedback: () -> Unit = {},
+    onSetReminderNotifications: (Boolean) -> Unit = {},
+    onSetReminderWatchingDays: (Int) -> Unit = {},
+    onSetReminderPlanToWatchDays: (Int) -> Unit = {},
+    onSetReminderFrequencyDays: (Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = state.playerPrefs
@@ -103,6 +108,9 @@ fun SettingsScreen(
     var showSpeedPicker by remember { mutableStateOf(false) }
     var showThresholdPicker by remember { mutableStateOf(false) }
     var showManageRecsSheet by remember { mutableStateOf(false) }
+    var showWatchingDaysPicker by remember { mutableStateOf(false) }
+    var showPtwDaysPicker by remember { mutableStateOf(false) }
+    var showFrequencyPicker by remember { mutableStateOf(false) }
     var pendingConfirm by remember { mutableStateOf<DestructiveSettingAction?>(null) }
     val q = searchQuery.trim()
     val isSearching = q.isNotEmpty()
@@ -131,6 +139,10 @@ fun SettingsScreen(
     val showPersonalizedRecs = show(SettingsDestination.PERSONALIZED_RECOMMENDATIONS)
     val showSurpriseRecs = show(SettingsDestination.SURPRISE_RECOMMENDATIONS)
     val showManageRecs = show(SettingsDestination.MANAGE_RECOMMENDATIONS)
+    val showRemNotif = show(SettingsDestination.WATCHLIST_NOTIFICATIONS)
+    val showRemWatching = show(SettingsDestination.WATCHING_REMINDER_THRESHOLD)
+    val showRemPtw = show(SettingsDestination.PLAN_TO_WATCH_REMINDER_THRESHOLD)
+    val showRemFreq = show(SettingsDestination.REMINDER_FREQUENCY)
     val showAutoUpdates = show(SettingsDestination.AUTO_CHECK_UPDATES)
     val showCheckUpdates = show(SettingsDestination.CHECK_UPDATES)
     val showVersion = show(SettingsDestination.INSTALLED_VERSION)
@@ -163,6 +175,9 @@ fun SettingsScreen(
             SettingsDestination.CLEAR_WATCH_HISTORY -> pendingConfirm = DestructiveSettingAction.CLEAR_WATCH_HISTORY
             SettingsDestination.CLEAR_METADATA_CACHE -> pendingConfirm = DestructiveSettingAction.CLEAR_METADATA_CACHE
             SettingsDestination.MANAGE_RECOMMENDATIONS -> showManageRecsSheet = true
+            SettingsDestination.WATCHING_REMINDER_THRESHOLD -> showWatchingDaysPicker = true
+            SettingsDestination.PLAN_TO_WATCH_REMINDER_THRESHOLD -> showPtwDaysPicker = true
+            SettingsDestination.REMINDER_FREQUENCY -> showFrequencyPicker = true
             SettingsDestination.CHECK_UPDATES -> onCheckForUpdates()
             SettingsDestination.HELP_GETTING_STARTED -> onOpenHelp(HelpTopic.GETTING_STARTED)
             SettingsDestination.HELP_PLAYER_GESTURES -> onOpenHelp(HelpTopic.PLAYER_GESTURES)
@@ -180,6 +195,7 @@ fun SettingsScreen(
             SettingsDestination.AUTO_MARK_WATCHED,
             SettingsDestination.PERSONALIZED_RECOMMENDATIONS,
             SettingsDestination.SURPRISE_RECOMMENDATIONS,
+            SettingsDestination.WATCHLIST_NOTIFICATIONS,
             SettingsDestination.AUTO_CHECK_UPDATES,
             SettingsDestination.INSTALLED_VERSION -> {
                 searchQuery = ""
@@ -235,6 +251,10 @@ fun SettingsScreen(
                             SettingsDestination.AUTO_MARK_WATCHED -> if (prefs.autoMarkWatched) "On" else "Off"
                             SettingsDestination.PERSONALIZED_RECOMMENDATIONS -> if (state.recommendationPrefs.personalizedEnabled) "On" else "Off"
                             SettingsDestination.SURPRISE_RECOMMENDATIONS -> if (state.recommendationPrefs.surpriseEnabled) "On" else "Off"
+                            SettingsDestination.WATCHLIST_NOTIFICATIONS -> if (state.reminderPrefs.notificationsEnabled) "On" else "Off"
+                            SettingsDestination.WATCHING_REMINDER_THRESHOLD -> "${state.reminderPrefs.watchingThresholdDays}d"
+                            SettingsDestination.PLAN_TO_WATCH_REMINDER_THRESHOLD -> "${state.reminderPrefs.planToWatchThresholdDays}d"
+                            SettingsDestination.REMINDER_FREQUENCY -> "Every ${state.reminderPrefs.frequencyDays}d"
                             SettingsDestination.AUTO_CHECK_UPDATES -> if (autoCheckUpdates) "On" else "Off"
                             SettingsDestination.INSTALLED_VERSION -> "v${BuildConfig.VERSION_NAME}"
                             else -> null
@@ -460,6 +480,60 @@ fun SettingsScreen(
                             title = "Manage Recommendation Preferences",
                             subtitle = "${state.interestedRecommendations.size} interested · ${state.rejectedRecommendations.size} hidden",
                             onClick = { showManageRecsSheet = true }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5a2. WATCHLIST REMINDERS
+        if (showRemNotif || showRemWatching || showRemPtw || showRemFreq) {
+            item(key = "sec_reminders") {
+                SettingsGroup(
+                    title = "WATCHLIST REMINDERS",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    var rendered = false
+                    if (showRemNotif) {
+                        SettingsSwitchRow(
+                            icon = OtakuIcons.Bell,
+                            title = "Watchlist Notifications",
+                            subtitle = "Optional reminders for inactive saved anime",
+                            checked = state.reminderPrefs.notificationsEnabled,
+                            onCheckedChange = onSetReminderNotifications
+                        )
+                        rendered = true
+                    }
+                    if (showRemWatching) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Clock,
+                            title = "Watching Inactivity Threshold",
+                            subtitle = "Days before reminding on unfinished anime",
+                            trailingValue = "${state.reminderPrefs.watchingThresholdDays} days",
+                            onClick = { showWatchingDaysPicker = true }
+                        )
+                        rendered = true
+                    }
+                    if (showRemPtw) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Library,
+                            title = "Plan to Watch Threshold",
+                            subtitle = "Days before reminding on unstarted anime",
+                            trailingValue = "${state.reminderPrefs.planToWatchThresholdDays} days",
+                            onClick = { showPtwDaysPicker = true }
+                        )
+                        rendered = true
+                    }
+                    if (showRemFreq) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.History,
+                            title = "Reminder Frequency",
+                            subtitle = "At most one reminder per week",
+                            trailingValue = "Every ${state.reminderPrefs.frequencyDays} days",
+                            onClick = { showFrequencyPicker = true }
                         )
                     }
                 }
@@ -751,6 +825,84 @@ fun SettingsScreen(
                             }
                         )
                     }
+                }
+            }
+        }
+    }
+
+    if (showWatchingDaysPicker) {
+        OtakuAdaptiveModal(
+            title = "Watching Inactivity Threshold",
+            subtitle = "Days without progress before reminding",
+            onDismiss = { showWatchingDaysPicker = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = OtakuMetrics.ScreenHorizontal, end = OtakuMetrics.ScreenHorizontal, bottom = OtakuMetrics.Space16),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ReminderPreferences.WATCHING_THRESHOLD_OPTIONS.forEach { days ->
+                    OtakuSelectionRow(
+                        title = if (days == ReminderPreferences.DEFAULT_WATCHING_THRESHOLD_DAYS) "$days days (Default)" else "$days days",
+                        selected = state.reminderPrefs.watchingThresholdDays == days,
+                        onClick = {
+                            onSetReminderWatchingDays(days)
+                            showWatchingDaysPicker = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showPtwDaysPicker) {
+        OtakuAdaptiveModal(
+            title = "Plan to Watch Threshold",
+            subtitle = "Days since saving before reminding",
+            onDismiss = { showPtwDaysPicker = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = OtakuMetrics.ScreenHorizontal, end = OtakuMetrics.ScreenHorizontal, bottom = OtakuMetrics.Space16),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ReminderPreferences.PLAN_TO_WATCH_THRESHOLD_OPTIONS.forEach { days ->
+                    OtakuSelectionRow(
+                        title = if (days == ReminderPreferences.DEFAULT_PLAN_TO_WATCH_THRESHOLD_DAYS) "$days days (Default)" else "$days days",
+                        selected = state.reminderPrefs.planToWatchThresholdDays == days,
+                        onClick = {
+                            onSetReminderPlanToWatchDays(days)
+                            showPtwDaysPicker = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showFrequencyPicker) {
+        OtakuAdaptiveModal(
+            title = "Reminder Frequency",
+            subtitle = "Minimum cooldown between notifications",
+            onDismiss = { showFrequencyPicker = false }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = OtakuMetrics.ScreenHorizontal, end = OtakuMetrics.ScreenHorizontal, bottom = OtakuMetrics.Space16),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ReminderPreferences.FREQUENCY_OPTIONS.forEach { days ->
+                    OtakuSelectionRow(
+                        title = if (days == 7) "Weekly (max 1/week)" else "Every $days days",
+                        selected = state.reminderPrefs.frequencyDays == days,
+                        onClick = {
+                            onSetReminderFrequencyDays(days)
+                            showFrequencyPicker = false
+                        }
+                    )
                 }
             }
         }

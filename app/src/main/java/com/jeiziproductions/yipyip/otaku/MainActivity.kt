@@ -1,10 +1,16 @@
 package com.jeiziproductions.yipyip.otaku
 
+import android.Manifest
+import android.content.Intent
+import android.os.Build
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -27,6 +33,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationItem
 import com.jeiziproductions.yipyip.otaku.core.recommendations.SurpriseRecommendationPolicy
+import com.jeiziproductions.yipyip.otaku.core.reminders.WatchlistReminderConstants
+import com.jeiziproductions.yipyip.otaku.core.reminders.WatchlistReminderScheduler
 import com.jeiziproductions.yipyip.otaku.core.update.UpdatePreferencesStore
 import com.jeiziproductions.yipyip.otaku.core.update.UpdateRepository
 import com.jeiziproductions.yipyip.otaku.core.update.UpdateState
@@ -58,36 +66,108 @@ import com.jeiziproductions.yipyip.otaku.ui.screens.SettingsScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.SubtitleSettingsScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.SurpriseRecommendationSheet
 import com.jeiziproductions.yipyip.otaku.ui.screens.UpdateBottomSheet
+import com.jeiziproductions.yipyip.otaku.ui.screens.WatchlistRemindersScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.YipyipScreen
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuTheme
+import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
+    private val pendingReminderLink = MutableStateFlow<Pair<String?, Int?>?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         val app = application as YipyipOtakuApplication
+        captureReminderIntent(intent)
 
         setContent {
             OtakuTheme {
-                OtakuAppRoot(app = app)
+                OtakuAppRoot(app = app, pendingReminderLink = pendingReminderLink)
             }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        captureReminderIntent(intent)
+    }
+
+    private fun captureReminderIntent(intent: Intent?) {
+        if (intent == null) return
+        val animeId = intent.getStringExtra(WatchlistReminderConstants.EXTRA_ANIME_ID)
+        val anilistId = if (intent.hasExtra(WatchlistReminderConstants.EXTRA_ANILIST_ID)) {
+            intent.getIntExtra(WatchlistReminderConstants.EXTRA_ANILIST_ID, 0).takeIf { it > 0 }
+        } else {
+            null
+        }
+        if (!animeId.isNullOrBlank() || anilistId != null) {
+            pendingReminderLink.value = animeId to anilistId
+            intent.removeExtra(WatchlistReminderConstants.EXTRA_ANIME_ID)
+            intent.removeExtra(WatchlistReminderConstants.EXTRA_ANILIST_ID)
         }
     }
 }
 
 @Composable
-fun OtakuAppRoot(app: YipyipOtakuApplication) {
+fun OtakuAppRoot(
+    app: YipyipOtakuApplication,
+    pendingReminderLink: MutableStateFlow<Pair<String?, Int?>?> = remember { MutableStateFlow(null) }
+) {
     val vm: OtakuViewModel = viewModel(
         factory = OtakuViewModel.Factory(
             cloudStreamManager = app.cloudStreamRepositoryManager,
             router = app.sourceRouter,
             libraryStore = app.libraryStore,
             aniListClient = app.aniListClient,
-            recommendationStore = app.recommendationStore
+            recommendationStore = app.recommendationStore,
+            reminderStore = app.reminderStore
         )
     )
     val state by vm.uiState.collectAsStateWithLifecycle()
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            vm.setReminderNotificationsEnabled(true)
+            WatchlistReminderScheduler.syncSchedule(app, enabled = true)
+        } else {
+            vm.setReminderNotificationsEnabled(false)
+            WatchlistReminderScheduler.syncSchedule(app, enabled = false)
+            Toast.makeText(
+                app,
+                "Notification permission denied. Passive reminders stay available in Data.",
+                Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
+
+    val toggleReminderNotifications: (Boolean) -> Unit = { enabled ->
+        if (!enabled) {
+            vm.setReminderNotificationsEnabled(false)
+            WatchlistReminderScheduler.syncSchedule(app, enabled = false)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !WatchlistReminderScheduler.hasNotificationPermission(app)
+        ) {
+            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        } else {
+            vm.setReminderNotificationsEnabled(true)
+            WatchlistReminderScheduler.syncSchedule(app, enabled = true)
+        }
+    }
+
+    val deepLink by pendingReminderLink.collectAsStateWithLifecycle()
+    LaunchedEffect(deepLink) {
+        val link = deepLink ?: return@LaunchedEffect
+        pendingReminderLink.value = null
+        vm.handleReminderDeepLink(link.first, link.second)
+    }
+
+    LaunchedEffect(state.reminderPrefs.notificationsEnabled) {
+        WatchlistReminderScheduler.syncSchedule(app, state.reminderPrefs.notificationsEnabled)
+    }
 
     val updateVm: UpdateViewModel = viewModel(
         factory = UpdateViewModel.Factory(
@@ -348,7 +428,11 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
             onSetPersonalizedRecs = vm::setPersonalizedRecommendationsEnabled,
             onSetSurpriseRecs = vm::setSurpriseRecommendationsEnabled,
             onUndoRejectedRec = vm::undoRecommendationNotForMe,
-            onClearRecFeedback = vm::clearRecommendationFeedback
+            onClearRecFeedback = vm::clearRecommendationFeedback,
+            onSetReminderNotifications = toggleReminderNotifications,
+            onSetReminderWatchingDays = vm::setReminderWatchingThresholdDays,
+            onSetReminderPlanToWatchDays = vm::setReminderPlanToWatchThresholdDays,
+            onSetReminderFrequencyDays = vm::setReminderFrequencyDays
         )
         if (updateSheetVisible) {
             UpdateBottomSheet(
@@ -414,21 +498,25 @@ fun OtakuAppRoot(app: YipyipOtakuApplication) {
     }
 
     if (overlay == OtakuOverlay.WatchlistRemindersRoute) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(OtakuColors.Background)
-        ) {
-            OtakuPageHeader(
-                title = "Watchlist Reminders",
-                onBack = { vm.navigateBack() }
-            )
-            com.jeiziproductions.yipyip.otaku.ui.components.OtakuEmptyState(
-                title = "Watchlist Reminders",
-                description = "Smart watchlist reminders are loading in the next update.",
-                modifier = Modifier.padding(com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics.ScreenHorizontal)
-            )
-        }
+        WatchlistRemindersScreen(
+            snapshot = state.reminderSnapshot,
+            preferences = state.reminderPrefs,
+            suppressedCount = state.reminderSuppressedCount,
+            onBack = { vm.navigateBack() },
+            onOpenAnime = { entry -> vm.openAnime(entry.toAnimeSummary(), entry.sourceName) },
+            onContinueWatching = { entry ->
+                val hist = state.watchHistory.firstOrNull { it.animeId == entry.id }
+                if (hist != null) vm.resumeHistoryEntry(hist) else vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
+            },
+            onSnooze = vm::snoozeReminder,
+            onUnsnooze = vm::unsnoozeReminder,
+            onDontRemind = vm::suppressReminder,
+            onMarkOnHold = vm::markSavedAnimeOnHold,
+            onToggleNotifications = toggleReminderNotifications,
+            onSetWatchingThreshold = vm::setReminderWatchingThresholdDays,
+            onSetPlanToWatchThreshold = vm::setReminderPlanToWatchThresholdDays,
+            onClearSuppressed = vm::clearSuppressedReminders
+        )
         return
     }
 

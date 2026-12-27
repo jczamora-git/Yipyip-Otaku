@@ -8,6 +8,7 @@ import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamRepositoryM
 import com.jeiziproductions.yipyip.otaku.core.extension.ExtensionManager
 import com.jeiziproductions.yipyip.otaku.core.library.OtakuLibraryStore
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationStore
+import com.jeiziproductions.yipyip.otaku.core.reminders.WatchlistReminderStore
 import com.jeiziproductions.yipyip.otaku.core.routing.SourceRegistry
 import com.jeiziproductions.yipyip.otaku.core.routing.SourceRouter
 import com.lagradost.cloudstream3.CloudStreamApp
@@ -41,6 +42,7 @@ class YipyipOtakuApplication : Application() {
     val sourceRouter: SourceRouter by lazy { SourceRouter(sourceRegistry) }
     val libraryStore: OtakuLibraryStore by lazy { OtakuLibraryStore(this) }
     val recommendationStore: RecommendationStore by lazy { RecommendationStore(this) }
+    val reminderStore: WatchlistReminderStore by lazy { WatchlistReminderStore(this) }
     val aniListCache: AniListPersistentCache by lazy { AniListPersistentCache(this) }
     val aniListClient: AniListClient by lazy { AniListClient(okHttpClient, aniListCache) }
     val extensionManager: ExtensionManager by lazy {

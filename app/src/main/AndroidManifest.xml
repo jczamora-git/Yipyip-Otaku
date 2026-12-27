@@ -5,6 +5,12 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!--
+        Android 13+ (API 33+) permission for optional watchlist reminder notifications.
+        Notifications default to OFF and this permission is requested only when the user
+        explicitly enables Watchlist Notifications.
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
         Android 8+ (API 26+) permission for user-initiated in-app APK updates from
         official Yipyip Otaku GitHub Releases. Checked only when the user explicitly
         taps Install Update; never requested at startup.
@@ -53,6 +59,10 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
         </activity>
+
+        <receiver
+            android:name=".core.reminders.WatchlistReminderActionReceiver"
+            android:exported="false" />
 
         <provider
             android:name="androidx.core.content.FileProvider"

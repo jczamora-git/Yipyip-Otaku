@@ -35,6 +35,10 @@ import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationItem
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationPreferences
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationSnapshot
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationStore
+import com.jeiziproductions.yipyip.otaku.core.reminders.ReminderPreferences
+import com.jeiziproductions.yipyip.otaku.core.reminders.WatchlistReminderLogic
+import com.jeiziproductions.yipyip.otaku.core.reminders.WatchlistReminderSnapshot
+import com.jeiziproductions.yipyip.otaku.core.reminders.WatchlistReminderStore
 import com.jeiziproductions.yipyip.otaku.core.matching.AutoMatchOutcome
 import com.jeiziproductions.yipyip.otaku.core.matching.SourceMatcher
 import com.jeiziproductions.yipyip.otaku.core.model.AnimeDetails
@@ -224,7 +228,10 @@ data class OtakuAppState(
     val rejectedRecommendations: Map<Int, RecommendationSnapshot> = emptyMap(),
     val recommendationFeed: RecommendationFeed = RecommendationFeed(),
     val recommendationsInitialTab: com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab =
-        com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab.FOR_YOU
+        com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab.FOR_YOU,
+    val reminderPrefs: ReminderPreferences = ReminderPreferences(),
+    val reminderSnapshot: WatchlistReminderSnapshot = WatchlistReminderSnapshot(),
+    val reminderSuppressedCount: Int = 0
 ) {
     val activeOverlay: OtakuOverlay? get() = overlayStack.lastOrNull()
     val continueWatching: List<WatchHistoryEntry> get() = watchHistory.filterNot { it.isCompleted }
@@ -270,7 +277,8 @@ class OtakuViewModel(
     private val router: SourceRouter,
     private val libraryStore: OtakuLibraryStore,
     private val aniListClient: AniListClient,
-    private val recommendationStore: RecommendationStore? = null
+    private val recommendationStore: RecommendationStore? = null,
+    private val reminderStore: WatchlistReminderStore? = null
 ) : ViewModel() {
 
     private val localState = MutableStateFlow(OtakuAppState(seasonalLabel = aniListClient.currentSeason().label))
@@ -289,6 +297,9 @@ class OtakuViewModel(
     private val _recInterestedFallback = MutableStateFlow<Map<Int, RecommendationSnapshot>>(emptyMap())
     private val _recRejectedFallback = MutableStateFlow<Map<Int, RecommendationSnapshot>>(emptyMap())
     private val _recPrefsFallback = MutableStateFlow(RecommendationPreferences())
+    private val _remPrefsFallback = MutableStateFlow(ReminderPreferences())
+    private val _remSnoozedFallback = MutableStateFlow<Map<String, Long>>(emptyMap())
+    private val _remSuppressedFallback = MutableStateFlow<Set<String>>(emptySet())
 
     private val recInterestedFlow: StateFlow<Map<Int, RecommendationSnapshot>>
         get() = recommendationStore?.interested ?: _recInterestedFallback
@@ -296,6 +307,12 @@ class OtakuViewModel(
         get() = recommendationStore?.rejected ?: _recRejectedFallback
     private val recPrefsFlow: StateFlow<RecommendationPreferences>
         get() = recommendationStore?.preferences ?: _recPrefsFallback
+    private val remPrefsFlow: StateFlow<ReminderPreferences>
+        get() = reminderStore?.preferences ?: _remPrefsFallback
+    private val remSnoozedFlow: StateFlow<Map<String, Long>>
+        get() = reminderStore?.snoozedUntil ?: _remSnoozedFallback
+    private val remSuppressedFlow: StateFlow<Set<String>>
+        get() = reminderStore?.suppressedKeys ?: _remSuppressedFallback
 
     val uiState: StateFlow<OtakuAppState> = combine(
         localState,
@@ -339,9 +356,12 @@ class OtakuViewModel(
             recInterestedFlow,
             recRejectedFlow,
             recPrefsFlow,
-            knownAniListMedia
-        ) { interested, rejected, recPrefs, knownMedia ->
-            RecTuple(interested, rejected, recPrefs, knownMedia)
+            knownAniListMedia,
+            combine(remPrefsFlow, remSnoozedFlow, remSuppressedFlow) { rp, rs, rsup ->
+                Triple(rp, rs, rsup)
+            }
+        ) { interested, rejected, recPrefs, knownMedia, remTriple ->
+            RecTuple(interested, rejected, recPrefs, knownMedia, remTriple.first, remTriple.second, remTriple.third)
         }
     ) { local, cs, enginePair, lib, rec ->
         val (repos, plugins, csBusy, restoreState) = cs
@@ -372,6 +392,23 @@ class OtakuViewModel(
             knownMediaById = rec.knownMedia,
             personalizedEnabled = rec.prefs.personalizedEnabled
         )
+        val knownTotals = rec.knownMedia.mapNotNull { (id, m) ->
+            m.episodes?.takeIf { it > 0 }?.let { "anilist:$id" to it }
+        }.toMap()
+        val unreleasedKeys = rec.knownMedia.values
+            .filter { it.status.equals("NOT_YET_RELEASED", ignoreCase = true) }
+            .map { "anilist:${it.id}" }
+            .toSet()
+        val remSnap = WatchlistReminderLogic.evaluate(
+            savedAnime = lib.saved,
+            stats = stats,
+            preferences = rec.remPrefs,
+            snoozedUntilByKey = rec.remSnoozed,
+            suppressedKeys = rec.remSuppressed,
+            nowMs = System.currentTimeMillis(),
+            knownTotalEpisodesByKey = knownTotals,
+            unreleasedAnimeKeys = unreleasedKeys
+        )
         local.copy(
             animeSources = animeSources,
             selectedSource = resolvedSelected,
@@ -392,7 +429,10 @@ class OtakuViewModel(
             recommendationPrefs = rec.prefs,
             interestedRecommendations = rec.interested,
             rejectedRecommendations = rec.rejected,
-            recommendationFeed = recFeed
+            recommendationFeed = recFeed,
+            reminderPrefs = rec.remPrefs,
+            reminderSnapshot = remSnap,
+            reminderSuppressedCount = rec.remSuppressed.size
         )
     }.stateIn(
         scope = viewModelScope,
@@ -404,7 +444,10 @@ class OtakuViewModel(
         val interested: Map<Int, RecommendationSnapshot>,
         val rejected: Map<Int, RecommendationSnapshot>,
         val prefs: RecommendationPreferences,
-        val knownMedia: Map<Int, AniListMedia>
+        val knownMedia: Map<Int, AniListMedia>,
+        val remPrefs: ReminderPreferences,
+        val remSnoozed: Map<String, Long>,
+        val remSuppressed: Set<String>
     )
 
     private data class HistAndOrder(
@@ -1915,6 +1958,56 @@ class OtakuViewModel(
         }
     }
 
+    fun setReminderNotificationsEnabled(enabled: Boolean) {
+        reminderStore?.setNotificationsEnabled(enabled)
+    }
+
+    fun setReminderWatchingThresholdDays(days: Int) {
+        reminderStore?.setWatchingThresholdDays(days)
+    }
+
+    fun setReminderPlanToWatchThresholdDays(days: Int) {
+        reminderStore?.setPlanToWatchThresholdDays(days)
+    }
+
+    fun setReminderFrequencyDays(days: Int) {
+        reminderStore?.setFrequencyDays(days)
+    }
+
+    fun snoozeReminder(animeKey: String, days: Int) {
+        reminderStore?.snooze(animeKey, days)
+    }
+
+    fun unsnoozeReminder(animeKey: String) {
+        reminderStore?.clearSnooze(animeKey)
+    }
+
+    fun suppressReminder(animeKey: String) {
+        reminderStore?.suppress(animeKey)
+    }
+
+    fun clearSuppressedReminders() {
+        reminderStore?.clearAllSuppressed()
+    }
+
+    fun markSavedAnimeOnHold(entry: SavedAnimeEntry) {
+        libraryStore.setLibraryStatus(
+            anime = entry.toAnimeSummary(),
+            sourceName = entry.sourceName,
+            status = LibraryStatus.ON_HOLD,
+            anilistId = entry.anilistId
+        )
+    }
+
+    fun handleReminderDeepLink(animeId: String?, anilistId: Int?) {
+        if (animeId.isNullOrBlank() && (anilistId == null || anilistId <= 0)) return
+        val match = libraryStore.savedAnime.value.firstOrNull {
+            (!animeId.isNullOrBlank() && it.id == animeId) ||
+                (anilistId != null && anilistId > 0 && it.anilistId == anilistId)
+        } ?: return
+        openAnime(match.toAnimeSummary(), sourceNameHint = match.sourceName)
+    }
+
     fun saveHomeSectionOrder(order: List<HomeSectionId>) {
         libraryStore.saveHomeSectionOrder(order)
     }
@@ -2316,11 +2409,19 @@ class OtakuViewModel(
         private val router: SourceRouter,
         private val libraryStore: OtakuLibraryStore,
         private val aniListClient: AniListClient,
-        private val recommendationStore: RecommendationStore? = null
+        private val recommendationStore: RecommendationStore? = null,
+        private val reminderStore: WatchlistReminderStore? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return OtakuViewModel(cloudStreamManager, router, libraryStore, aniListClient, recommendationStore) as T
+            return OtakuViewModel(
+                cloudStreamManager,
+                router,
+                libraryStore,
+                aniListClient,
+                recommendationStore,
+                reminderStore
+            ) as T
         }
     }
 }
