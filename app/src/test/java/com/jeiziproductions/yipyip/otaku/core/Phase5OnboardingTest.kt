@@ -121,7 +121,7 @@ class Phase5OnboardingTest {
     }
 
     @Test
-    fun `whats new does not trigger while version is 1_0_0 and triggers once on 1_1_0`() {
+    fun `whats new does not trigger before target version and triggers once on 1_2_0`() {
         assertFalse(
             OnboardingLogic.shouldShowWhatsNewAuto(
                 installedVersionName = "1.0.0",
@@ -129,24 +129,38 @@ class Phase5OnboardingTest {
                 isEstablishedUser = true
             )
         )
-        assertTrue(
+        assertFalse(
             OnboardingLogic.shouldShowWhatsNewAuto(
                 installedVersionName = "1.1.0",
                 lastAcknowledgedVersion = "1.0.0",
                 isEstablishedUser = true
             )
         )
-        assertFalse(
+        assertTrue(
             OnboardingLogic.shouldShowWhatsNewAuto(
-                installedVersionName = "1.1.0",
+                installedVersionName = "1.2.0",
                 lastAcknowledgedVersion = "1.1.0",
                 isEstablishedUser = true
             )
         )
+        assertTrue(
+            OnboardingLogic.shouldShowWhatsNewAuto(
+                installedVersionName = "1.2.0",
+                lastAcknowledgedVersion = "1.0.0",
+                isEstablishedUser = true
+            )
+        )
         assertFalse(
             OnboardingLogic.shouldShowWhatsNewAuto(
-                installedVersionName = "1.1.0",
-                lastAcknowledgedVersion = "1.0.0",
+                installedVersionName = "1.2.0",
+                lastAcknowledgedVersion = "1.2.0",
+                isEstablishedUser = true
+            )
+        )
+        assertFalse(
+            OnboardingLogic.shouldShowWhatsNewAuto(
+                installedVersionName = "1.2.0",
+                lastAcknowledgedVersion = "1.1.0",
                 isEstablishedUser = false
             )
         )

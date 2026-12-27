@@ -93,7 +93,7 @@ class UpdateRepository(
                     )
                 }
 
-                val body = response.body?.string().orEmpty()
+                val body = response.body.string()
                 if (body.isBlank()) {
                     return@withContext ReleaseFetchResult.Failure("Received an empty response from GitHub.")
                 }
@@ -148,9 +148,6 @@ class UpdateRepository(
                     )
                 }
                 val body = response.body
-                    ?: return@withContext Result.failure(
-                        IllegalStateException("Download response was empty.")
-                    )
 
                 val totalBytes = when {
                     body.contentLength() > 0L -> body.contentLength()

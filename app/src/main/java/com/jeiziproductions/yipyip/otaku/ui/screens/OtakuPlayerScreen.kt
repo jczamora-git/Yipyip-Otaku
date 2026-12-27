@@ -105,6 +105,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import androidx.media3.ui.SubtitleView
+import com.jeiziproductions.yipyip.otaku.core.library.CustomCollectionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.SubtitleAppearancePrefs
 import com.jeiziproductions.yipyip.otaku.core.model.StreamCandidate
@@ -127,6 +128,7 @@ import com.jeiziproductions.yipyip.otaku.ui.player.OtakuVerticalGestureIndicator
 import com.jeiziproductions.yipyip.otaku.ui.player.SubtitleAppearanceHelper
 import com.jeiziproductions.yipyip.otaku.ui.player.SubtitleAppearanceOverlay
 import com.jeiziproductions.yipyip.otaku.ui.player.SubtitleSyncHelper
+import com.jeiziproductions.yipyip.otaku.ui.player.UpNextEpisodeStatus
 import com.jeiziproductions.yipyip.otaku.ui.stream.StreamGrouping
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
@@ -159,12 +161,232 @@ fun OtakuPlayerScreen(
     val activity = context as? Activity
     val lifecycleOwner = LocalLifecycleOwner.current
     val density = LocalDensity.current
-    val stream = state.activeStream ?: return
+    val stream = state.activeStream
     val episode = state.activeEpisode
     val anime = state.currentAnime
     val upNextList = state.upNextEpisodes
     val activeVariantLabel = state.activeDubFilter ?: episode?.dubStatus
     val animePrefs = state.currentAnimePlaybackPrefs
+
+    val currentAnimeKey = remember(
+        anime?.id,
+        anime?.sourceId,
+        state.animeDetails?.anilistId,
+        state.currentAniListMedia?.id
+    ) {
+        if (anime == null) {
+            ""
+        } else {
+            CustomCollectionLogic.canonicalItemKey(
+                anilistId = state.animeDetails?.anilistId ?: state.currentAniListMedia?.id,
+                sourceId = anime.sourceId,
+                animeId = anime.id
+            )
+        }
+    }
+
+    val historyByEpisodeId = remember(state.watchHistory) {
+        state.watchHistory.associateBy { it.episodeId }
+    }
+    val progressByEpisodeId = remember(state.watchHistory) {
+        state.watchHistory.associate { it.episodeId to it.progressFraction }
+    }
+    val episodeStatuses = remember(upNextList, state.episodeProgress, historyByEpisodeId, currentAnimeKey) {
+        upNextList.associate { ep ->
+            val canonical = EpisodeCompletionLogic.resolveCanonicalProgress(
+                episodeId = ep.id,
+                animeKey = currentAnimeKey,
+                season = ep.season,
+                episodeNumber = ep.episodeNumber,
+                progressMap = state.episodeProgress
+            )
+            val fallback = historyByEpisodeId[ep.id]
+            ep.id to UpNextEpisodeStatus(
+                progressFraction = canonical?.progressFraction ?: fallback?.progressFraction ?: 0f,
+                isWatched = canonical?.isCompleted ?: (fallback?.isCompleted == true)
+            )
+        }
+    }
+
+    var isLandscape by rememberSaveable { mutableStateOf(true) }
+    var showUpNextDrawer by remember { mutableStateOf(false) }
+
+    val originalBrightness = remember(activity) {
+        activity?.window?.attributes?.screenBrightness
+    }
+
+    // Keep screen awake during playback; always restore normal app orientation & bars on exit/disposal.
+    DisposableEffect(activity) {
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            OtakuPlayerHardwareControls.restoreWindowBrightness(activity, originalBrightness)
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            OtakuOrientationPolicy.restoreNormalAppOrientation(activity)
+        }
+    }
+
+    LaunchedEffect(isLandscape, activity) {
+        OtakuOrientationPolicy.applyPlayerOrientation(activity, landscape = isLandscape)
+    }
+
+    // Transition/loading/error shell when the previous stream has been stopped immediately
+    // while resolving the newly selected episode (prevents frozen frames & old audio).
+    if (stream == null) {
+        val targetEpisode = state.loadingEpisode ?: state.failedEpisode ?: episode
+        val targetTitle = targetEpisode?.name ?: "Episode"
+        val errorMessage = state.episodeLoadError
+        BackHandler(enabled = showUpNextDrawer) { showUpNextDrawer = false }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .displayCutoutPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+                    .align(Alignment.TopCenter),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(onClick = onBack) {
+                    Icon(
+                        imageVector = OtakuIcons.Back,
+                        contentDescription = "Back",
+                        tint = OtakuColors.TextPrimary
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = targetTitle,
+                        style = MaterialTheme.typography.titleSmall,
+                        color = OtakuColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    anime?.let {
+                        Text(
+                            text = it.title,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OtakuColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (errorMessage != null) {
+                Surface(
+                    color = OtakuColors.SurfaceElevated.copy(alpha = 0.96f),
+                    shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                    border = BorderStroke(0.8.dp, OtakuColors.BorderStrong),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = OtakuMetrics.Space24)
+                ) {
+                    Column(
+                        modifier = Modifier.padding(OtakuMetrics.Space20),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)
+                    ) {
+                        Text(
+                            text = "Couldn't load $targetTitle",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = OtakuColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = errorMessage,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = OtakuColors.TextSecondary
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)) {
+                            if (targetEpisode != null) {
+                                OtakuTextButton(
+                                    onClick = { onSelectEpisode(targetEpisode) },
+                                    label = "Retry",
+                                    color = OtakuColors.TextPrimary
+                                )
+                            }
+                            if (upNextList.isNotEmpty()) {
+                                OtakuTextButton(
+                                    onClick = { showUpNextDrawer = true },
+                                    label = "Episodes",
+                                    color = OtakuColors.TextPrimary
+                                )
+                            }
+                            OtakuTextButton(
+                                onClick = onBack,
+                                label = "Back",
+                                color = OtakuColors.TextSecondary
+                            )
+                        }
+                    }
+                }
+            } else {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = OtakuMetrics.Space24),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(
+                        color = OtakuColors.Accent,
+                        modifier = Modifier.size(38.dp),
+                        strokeWidth = 3.dp
+                    )
+                    Text(
+                        text = "Loading $targetTitle…",
+                        style = MaterialTheme.typography.titleSmall,
+                        color = OtakuColors.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            if (upNextList.isNotEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .displayCutoutPadding()
+                        .padding(end = 6.dp)
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.28f))
+                        .clickable { showUpNextDrawer = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = OtakuIcons.ChevronLeft,
+                        contentDescription = "Open Up Next",
+                        tint = OtakuColors.TextPrimary,
+                        modifier = Modifier.size(28.dp)
+                    )
+                }
+            }
+
+            OtakuUpNextDrawer(
+                visible = showUpNextDrawer,
+                isFullscreen = isLandscape,
+                animeTitle = anime?.title.orEmpty(),
+                activeVariantLabel = activeVariantLabel,
+                episodes = upNextList,
+                currentEpisodeId = episode?.id,
+                loadingEpisodeId = state.loadingEpisode?.id,
+                episodeStatuses = episodeStatuses,
+                progressByEpisodeId = progressByEpisodeId,
+                onSelectEpisode = onSelectEpisode,
+                onDismiss = { showUpNextDrawer = false }
+            )
+        }
+        return
+    }
 
     val currentIndex = remember(upNextList, episode) {
         if (episode == null) -1 else upNextList.indexOfFirst { it.id == episode.id }
@@ -189,7 +411,6 @@ fun OtakuPlayerScreen(
     var isSeeking by remember { mutableStateOf(false) }
     var playbackSpeed by remember { mutableFloatStateOf(state.playerPrefs.defaultSpeed) }
     // Automatically open anime playback in landscape (restored cleanly on exit).
-    var isLandscape by rememberSaveable { mutableStateOf(true) }
     var isZoomFill by remember { mutableStateOf(false) }
     // Apply per-anime saved subtitle preference when loading a new episode/stream
     var selectedSubtitleUrl by remember(stream.url, animePrefs.subtitlesEnabled, animePrefs.preferredSubtitleLang) {
@@ -212,14 +433,9 @@ fun OtakuPlayerScreen(
 
     var showSettingsOverlay by remember { mutableStateOf(false) }
     var showSubtitleAppearance by remember { mutableStateOf(false) }
-    var showUpNextDrawer by remember { mutableStateOf(false) }
     val subtitleAppearance = state.playerPrefs.subtitleAppearance
     var currentRawCues by remember(stream.url) { mutableStateOf<List<Cue>>(emptyList()) }
     var videoAspectRatio by remember(stream.url) { mutableFloatStateOf(0f) }
-
-    val progressByEpisodeId = remember(state.watchHistory) {
-        state.watchHistory.associate { it.episodeId to it.progressFraction }
-    }
 
     BackHandler(enabled = showSubtitleAppearance || showSettingsOverlay || showUpNextDrawer) {
         when {
@@ -240,23 +456,8 @@ fun OtakuPlayerScreen(
     var lastTapMs by remember { mutableLongStateOf(0L) }
     var lastTapX by remember { mutableFloatStateOf(0f) }
 
-    val originalBrightness = remember(activity) {
-        activity?.window?.attributes?.screenBrightness
-    }
-
-    // Keep screen awake during playback; always restore normal app orientation & bars on exit/disposal.
-    DisposableEffect(activity) {
-        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        onDispose {
-            OtakuPlayerHardwareControls.restoreWindowBrightness(activity, originalBrightness)
-            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            OtakuOrientationPolicy.restoreNormalAppOrientation(activity)
-        }
-    }
-
-    LaunchedEffect(isLandscape, activity) {
-        OtakuOrientationPolicy.applyPlayerOrientation(activity, landscape = isLandscape)
-    }
+    val latestActiveEpisodeId by rememberUpdatedState(episode?.id)
+    val boundEpisodeId = remember(stream.url) { episode?.id }
 
     val exoPlayer = remember(stream.url, stream.headers, validSubtitles) {
         val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient).apply {
@@ -424,7 +625,9 @@ fun OtakuPlayerScreen(
         lifecycleOwner.lifecycle.addObserver(lifecycleObserver)
 
         onDispose {
-            flushProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            if (latestActiveEpisodeId == boundEpisodeId) {
+                flushProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            }
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             exoPlayer.removeListener(listener)
             exoPlayer.release()
@@ -1198,8 +1401,14 @@ fun OtakuPlayerScreen(
             activeVariantLabel = activeVariantLabel,
             episodes = upNextList,
             currentEpisodeId = episode?.id,
+            loadingEpisodeId = state.loadingEpisode?.id,
+            episodeStatuses = episodeStatuses,
             progressByEpisodeId = progressByEpisodeId,
-            onSelectEpisode = onSelectEpisode,
+            onSelectEpisode = { target ->
+                flushProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                exoPlayer.pause()
+                onSelectEpisode(target)
+            },
             onDismiss = { showUpNextDrawer = false }
         )
     }

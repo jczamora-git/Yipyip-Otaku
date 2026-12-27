@@ -59,8 +59,9 @@ object OnboardingLogic {
         WhatsNewHighlight("Smart Auto Watch Status", "Automatically sets Watching on progress and Completed when a finished season is fully watched."),
         WhatsNewHighlight("Centralized episode tracking", "Watched states and safe resume progress sync across compatible sources and Subbed/Dubbed versions."),
         WhatsNewHighlight("Preferred Anime Version", "Subbed is now the default, with a global Subbed/Dubbed option in App Settings."),
+        WhatsNewHighlight("Improved Up Next player", "Watched and in-progress indicators, immediate episode switching, loading states, and retry on failure."),
         WhatsNewHighlight("Improved Edit Home", "Smoother drag-and-drop sorting, swipe-to-hide sections, restore controls, and Reset confirmation."),
-        WhatsNewHighlight("Orientation & lifecycle fixes", "Reliably restores phone portrait and tablet-compatible orientation when leaving fullscreen playback.")
+        WhatsNewHighlight("Subtitle & orientation fixes", "Preserves positioned signs, prevents overlapping cues, and restores orientation cleanly on exit.")
     )
 
     val V1_1_0_HIGHLIGHTS: List<WhatsNewHighlight> = listOf(

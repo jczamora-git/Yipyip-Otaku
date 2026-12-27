@@ -13,9 +13,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - **Unified Add to Library**: Combined `Add to List` and `Add to Collection` into a single `Add to Library` / `Manage Library` action and bottom sheet with separate `WATCHLIST STATUS` and `CUSTOM COLLECTIONS` sections, allowing anime to belong to collections without requiring a watchlist status.
 - **Smart Auto Watch Status**: Added `Auto (Recommended)` mode that automatically sets `Watching` on meaningful playback progress, marks confirmed finished seasons as `Completed` when all unique canonical episodes are watched, recalculates on manual `Mark Watched` / `Mark Unwatched`, respects manual status overrides, and avoids premature `Completed` status for ongoing seasons.
 - **Preferred Anime Version**: Set `Subbed` as the default anime viewing version and added a searchable `Preferred Anime Version` (`Subbed` / `Dubbed`) setting in App Settings while preserving manual Watch page switching and graceful fallback.
+- **Up Next Status Indicators**: Added clear watched checkmarks, in-progress bars from saved progress, and immediate loading state feedback in the player's Up Next panel.
 
 ### Changed
 - **Centralized Episode Tracking**: Synchronized canonical watched status and safe resume progress across compatible CloudStream providers and Subbed/Dubbed versions, avoided duplicate episode counting, and refreshed Watch page progress indicators reliably.
+- **Up Next Episode Switching**: Immediately stops the previous video when selecting another episode, shows a dedicated loading state while resolving the new stream (with retry on failure), synchronizes indicators with centralized episode tracking, and preserves watched state alongside the currently playing highlight.
 - **Home Customization**: Improved Edit Home drag-and-drop reordering, item positioning, animations, and stability while preserving section visibility controls (hide/restore), persisted ordering, and `Reset to Default` confirmation.
 - **Library Organization**: Added `My Collections` to the existing Library screen while preserving all existing categories, watch history, and local library records.
 
@@ -23,6 +25,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 - Fixed Edit Home drag-and-drop jumping, overlapping cards, gesture conflicts, and inconsistent spacing.
 - Fixed inconsistent episode watched indicators after switching streaming sources.
 - Fixed playback progress inconsistencies between compatible sources and Subbed/Dubbed versions.
+- Fixed previous episode audio/video continuing while the next episode loads, missing transition feedback, stale results during rapid episode switching, and potential misattribution of playback progress during episode changes.
+- Fixed missing or inconsistent watched indicators in the Up Next panel.
+- Fixed overlapping simultaneous subtitles by preserving explicit cue positioning and stacking unpositioned cues vertically.
 - Improved player orientation restoration when leaving fullscreen playback, keeping portrait restoration on phones and flexible orientation on tablets.
 - Improved player lifecycle handling during navigation and background/foreground transitions.
 - Fixed Android lint `ContextCastToActivity` error in `MainActivity.kt` by using `LocalActivity.current`.

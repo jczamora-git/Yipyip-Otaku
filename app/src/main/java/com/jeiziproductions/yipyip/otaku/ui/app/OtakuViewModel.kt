@@ -219,6 +219,10 @@ data class OtakuAppState(
     val activeDubFilter: String? = null,
     val activeSeasonFilter: Int? = null,
     val resumePositionMs: Long = 0L,
+    val isSwitchingEpisode: Boolean = false,
+    val loadingEpisode: AnimeEpisode? = null,
+    val episodeLoadError: String? = null,
+    val failedEpisode: AnimeEpisode? = null,
 
     // Library & Preferences
     val savedAnime: List<SavedAnimeEntry> = emptyList(),
@@ -301,6 +305,8 @@ class OtakuViewModel(
     private var correctMatchJob: Job? = null
     private var autoMatchJob: Job? = null
     private var genreJob: Job? = null
+    private var playEpisodeJob: Job? = null
+    private var playEpisodeGeneration: Long = 0L
     // In-memory cache of ambiguous/empty auto-match results: anilistId -> checkedAtMs
     private val autoMatchNegativeCache = mutableMapOf<Int, Long>()
     private val knownAniListMedia = MutableStateFlow<Map<Int, AniListMedia>>(emptyMap())
@@ -924,7 +930,21 @@ class OtakuViewModel(
             return true
         }
         if (current.overlayStack.isNotEmpty()) {
-            localState.update { it.copy(overlayStack = it.overlayStack.dropLast(1)) }
+            val popped = current.overlayStack.last()
+            if (popped == OtakuOverlay.PlayerRoute) {
+                playEpisodeJob?.cancel()
+                playEpisodeJob = null
+                playEpisodeGeneration++
+            }
+            localState.update {
+                it.copy(
+                    overlayStack = it.overlayStack.dropLast(1),
+                    isSwitchingEpisode = if (popped == OtakuOverlay.PlayerRoute) false else it.isSwitchingEpisode,
+                    loadingEpisode = if (popped == OtakuOverlay.PlayerRoute) null else it.loadingEpisode,
+                    episodeLoadError = if (popped == OtakuOverlay.PlayerRoute) null else it.episodeLoadError,
+                    failedEpisode = if (popped == OtakuOverlay.PlayerRoute) null else it.failedEpisode
+                )
+            }
             return true
         }
         if (current.selectedTab != OtakuTab.HOME) {
@@ -2321,6 +2341,9 @@ class OtakuViewModel(
     }
 
     fun startPlayback(episode: AnimeEpisode, stream: StreamCandidate) {
+        playEpisodeJob?.cancel()
+        playEpisodeJob = null
+        playEpisodeGeneration++
         val stateNow = localState.value
         val anime = stateNow.currentAnime
         val anilistId = stateNow.animeDetails?.anilistId ?: stateNow.currentAniListMedia?.id
@@ -2341,6 +2364,10 @@ class OtakuViewModel(
                 activeStream = stream,
                 activeDubFilter = state.activeDubFilter ?: episode.dubStatus,
                 resumePositionMs = resumeMs,
+                isSwitchingEpisode = false,
+                loadingEpisode = null,
+                episodeLoadError = null,
+                failedEpisode = null,
                 overlayStack = state.overlayStack.filterNot { o -> o == OtakuOverlay.PlayerRoute } + OtakuOverlay.PlayerRoute
             )
         }
@@ -2390,43 +2417,121 @@ class OtakuViewModel(
     fun playEpisodeDirect(target: AnimeEpisode) {
         val state = localState.value
         val anime = state.currentAnime ?: return
-        if (target.id == state.activeEpisode?.id) return
+        val alreadyActiveAndReady =
+            target.id == state.activeEpisode?.id &&
+                !state.isSwitchingEpisode &&
+                state.episodeLoadError == null &&
+                state.activeStream != null
+        if (alreadyActiveAndReady) return
+
+        // Cancel any in-flight episode resolution so rapid switching never leaves stale results.
+        playEpisodeJob?.cancel()
+        val generation = ++playEpisodeGeneration
+
         val animePrefs = libraryStore.getAnimePlaybackPrefs(anime.id)
         val effectiveQuality = animePrefs.preferredQuality ?: state.playerPrefs.preferredQuality
         val effectiveServer = animePrefs.preferredServerHost ?: state.playerPrefs.preferredServerHost
-        viewModelScope.launch {
-            when (val res = router.resolveStreams(anime.sourceId, target)) {
-                is SourceResult.Success -> {
-                    val grouped = com.jeiziproductions.yipyip.otaku.ui.stream.StreamGrouping.group(
-                        res.data,
-                        effectiveQuality,
-                        effectiveServer
-                    )
-                    val best = grouped.recommended?.candidate ?: res.data.firstOrNull()
-                    if (best != null) {
-                        val anilistId = state.animeDetails?.anilistId ?: state.currentAniListMedia?.id
-                        val resumeMs = libraryStore.getCanonicalResumePositionMs(
-                            animeId = anime.id,
-                            sourceId = anime.sourceId,
-                            episode = target,
-                            anilistId = anilistId
+
+        // Immediately stop previous playback and clear stale stream/duration/progress state.
+        localState.update {
+            it.copy(
+                activeEpisode = target,
+                activeDubFilter = it.activeDubFilter ?: target.dubStatus,
+                activeStream = null,
+                resolvedStreams = emptyList(),
+                resumePositionMs = 0L,
+                isSwitchingEpisode = true,
+                loadingEpisode = target,
+                episodeLoadError = null,
+                failedEpisode = null,
+                streamResolutionError = null
+            )
+        }
+
+        playEpisodeJob = viewModelScope.launch {
+            try {
+                when (val res = router.resolveStreams(anime.sourceId, target)) {
+                    is SourceResult.Success -> {
+                        if (generation != playEpisodeGeneration) return@launch
+                        if (res.data.isNotEmpty()) {
+                            cloudStreamManager.markSourceFunctional(anime.sourceId)
+                        }
+                        val grouped = com.jeiziproductions.yipyip.otaku.ui.stream.StreamGrouping.group(
+                            res.data,
+                            effectiveQuality,
+                            effectiveServer
                         )
+                        val best = grouped.recommended?.candidate ?: res.data.firstOrNull()
+                        if (best != null) {
+                            val latest = localState.value
+                            val anilistId = latest.animeDetails?.anilistId ?: latest.currentAniListMedia?.id
+                            val resumeMs = libraryStore.getCanonicalResumePositionMs(
+                                animeId = anime.id,
+                                sourceId = anime.sourceId,
+                                episode = target,
+                                anilistId = anilistId
+                            )
+                            localState.update {
+                                if (generation != playEpisodeGeneration) it
+                                else it.copy(
+                                    activeEpisode = target,
+                                    activeDubFilter = it.activeDubFilter ?: target.dubStatus,
+                                    resolvedStreams = res.data,
+                                    activeStream = best,
+                                    resumePositionMs = resumeMs,
+                                    isSwitchingEpisode = false,
+                                    loadingEpisode = null,
+                                    episodeLoadError = null,
+                                    failedEpisode = null,
+                                    streamResolutionError = null
+                                )
+                            }
+                        } else {
+                            val msg = "No playable streams found for ${target.name}."
+                            localState.update {
+                                if (generation != playEpisodeGeneration) it
+                                else it.copy(
+                                    activeStream = null,
+                                    isSwitchingEpisode = false,
+                                    loadingEpisode = null,
+                                    episodeLoadError = msg,
+                                    failedEpisode = target,
+                                    streamResolutionError = msg
+                                )
+                            }
+                        }
+                    }
+                    is SourceResult.Failure -> {
+                        if (generation != playEpisodeGeneration) return@launch
+                        val msg = res.error.message
                         localState.update {
-                            it.copy(
-                                activeEpisode = target,
-                                activeDubFilter = it.activeDubFilter ?: target.dubStatus,
-                                resolvedStreams = res.data,
-                                activeStream = best,
-                                resumePositionMs = resumeMs,
-                                streamResolutionError = null
+                            if (generation != playEpisodeGeneration) it
+                            else it.copy(
+                                activeStream = null,
+                                isSwitchingEpisode = false,
+                                loadingEpisode = null,
+                                episodeLoadError = msg,
+                                failedEpisode = target,
+                                streamResolutionError = msg
                             )
                         }
-                    } else {
-                        localState.update { it.copy(streamResolutionError = "No streams found for ${target.name}.") }
                     }
                 }
-                is SourceResult.Failure -> {
-                    localState.update { it.copy(streamResolutionError = res.error.message) }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                if (generation != playEpisodeGeneration) return@launch
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: "Couldn't load ${target.name}."
+                localState.update {
+                    if (generation != playEpisodeGeneration) it
+                    else it.copy(
+                        activeStream = null,
+                        isSwitchingEpisode = false,
+                        loadingEpisode = null,
+                        episodeLoadError = msg,
+                        failedEpisode = target,
+                        streamResolutionError = msg
+                    )
                 }
             }
         }

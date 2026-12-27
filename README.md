@@ -144,7 +144,7 @@ Accessible via **Yipyip → Data → Watchlist Reminders**:
 - **Server & quality selection:** grouped streams, audio tracks, and playback speed controls.
 - **Subtitle appearance customization:** live preview, vertical position override, font scale, bold/italic, font families, colors, background opacity, and edge styles—shared between Settings and the Player.
 - **Subtitle synchronization:** per-episode/language timing offsets (`-1s`, `-0.25s`, `+0.25s`, `+1s`, Reset).
-- **Skip Opening** and **Up Next / Autoplay Next Episode** controls.
+- **Skip Opening** and **Up Next / Autoplay Next Episode** controls with canonical watched and in-progress indicators, immediate switching feedback, loading states while resolving streams, and retry on load failure.
 
 > *Screen casting / TV casting is not currently implemented.*
 

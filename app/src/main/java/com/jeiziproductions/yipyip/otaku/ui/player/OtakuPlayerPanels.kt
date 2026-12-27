@@ -574,6 +574,11 @@ private fun FooterActionPill(
  * Right-side Up Next episode drawer in landscape; scrollable bottom sheet in portrait.
  * Uses strictly the real ordered episode list for the currently playing anime.
  */
+data class UpNextEpisodeStatus(
+    val progressFraction: Float = 0f,
+    val isWatched: Boolean = false
+)
+
 @Composable
 fun OtakuUpNextDrawer(
     visible: Boolean,
@@ -582,7 +587,9 @@ fun OtakuUpNextDrawer(
     activeVariantLabel: String? = null,
     episodes: List<AnimeEpisode>,
     currentEpisodeId: String?,
-    progressByEpisodeId: Map<String, Float>,
+    loadingEpisodeId: String? = null,
+    episodeStatuses: Map<String, UpNextEpisodeStatus> = emptyMap(),
+    progressByEpisodeId: Map<String, Float> = emptyMap(),
     onSelectEpisode: (AnimeEpisode) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier
@@ -651,6 +658,8 @@ fun OtakuUpNextDrawer(
                         activeVariantLabel = activeVariantLabel,
                         episodes = episodes,
                         currentEpisodeId = currentEpisodeId,
+                        loadingEpisodeId = loadingEpisodeId,
+                        episodeStatuses = episodeStatuses,
                         progressByEpisodeId = progressByEpisodeId,
                         onSelectEpisode = { ep ->
                             onDismiss()
@@ -687,6 +696,8 @@ fun OtakuUpNextDrawer(
                         activeVariantLabel = activeVariantLabel,
                         episodes = episodes,
                         currentEpisodeId = currentEpisodeId,
+                        loadingEpisodeId = loadingEpisodeId,
+                        episodeStatuses = episodeStatuses,
                         progressByEpisodeId = progressByEpisodeId,
                         onSelectEpisode = { ep ->
                             onDismiss()
@@ -706,6 +717,8 @@ private fun UpNextDrawerContent(
     activeVariantLabel: String?,
     episodes: List<AnimeEpisode>,
     currentEpisodeId: String?,
+    loadingEpisodeId: String?,
+    episodeStatuses: Map<String, UpNextEpisodeStatus>,
     progressByEpisodeId: Map<String, Float>,
     onSelectEpisode: (AnimeEpisode) -> Unit,
     onDismiss: () -> Unit
@@ -771,13 +784,17 @@ private fun UpNextDrawerContent(
         ) {
             items(episodes, key = { it.id }) { ep ->
                 val isCurrent = ep.id == currentEpisodeId
-                val progress = progressByEpisodeId[ep.id] ?: 0f
+                val isLoading = ep.id == loadingEpisodeId
+                val status = episodeStatuses[ep.id]
+                val isWatched = status?.isWatched == true
+                val progress = status?.progressFraction ?: (progressByEpisodeId[ep.id] ?: 0f)
+                val showProgressBar = !isWatched && progress > 0f
                 Surface(
-                    color = if (isCurrent) OtakuColors.SurfaceHighlight else OtakuColors.SurfaceElevated,
+                    color = if (isCurrent || isLoading) OtakuColors.SurfaceHighlight else OtakuColors.SurfaceElevated,
                     shape = RoundedCornerShape(OtakuMetrics.CardRadius),
                     border = BorderStroke(
-                        width = if (isCurrent) 1.dp else 0.7.dp,
-                        color = if (isCurrent) OtakuColors.SelectedControl.copy(alpha = 0.8f) else OtakuColors.Border
+                        width = if (isCurrent || isLoading) 1.dp else 0.7.dp,
+                        color = if (isCurrent || isLoading) OtakuColors.SelectedControl.copy(alpha = 0.8f) else OtakuColors.Border
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
@@ -804,28 +821,55 @@ private fun UpNextDrawerContent(
                                 Text(
                                     text = displayName,
                                     style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.5.sp),
-                                    fontWeight = if (isCurrent) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = OtakuColors.TextPrimary,
+                                    fontWeight = if (isCurrent || isLoading) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (isWatched && !isCurrent && !isLoading) {
+                                        OtakuColors.TextSecondary
+                                    } else {
+                                        OtakuColors.TextPrimary
+                                    },
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            if (isCurrent) {
-                                OtakuBadge(
-                                    label = "Playing",
-                                    color = OtakuColors.SelectedControlText,
-                                    background = OtakuColors.SelectedControl
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = OtakuIcons.Play,
-                                    contentDescription = "Play episode",
-                                    tint = OtakuColors.TextSecondary,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (isWatched) {
+                                    Icon(
+                                        imageVector = OtakuIcons.CheckCircle,
+                                        contentDescription = "Watched",
+                                        tint = OtakuColors.TextPrimary.copy(alpha = 0.88f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                when {
+                                    isLoading -> {
+                                        OtakuBadge(
+                                            label = "Loading",
+                                            color = OtakuColors.SelectedControlText,
+                                            background = OtakuColors.SelectedControl
+                                        )
+                                    }
+                                    isCurrent -> {
+                                        OtakuBadge(
+                                            label = "Playing",
+                                            color = OtakuColors.SelectedControlText,
+                                            background = OtakuColors.SelectedControl
+                                        )
+                                    }
+                                    !isWatched -> {
+                                        Icon(
+                                            imageVector = OtakuIcons.Play,
+                                            contentDescription = "Play episode",
+                                            tint = OtakuColors.TextSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
-                        if (progress > 0f) {
+                        if (showProgressBar) {
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
