@@ -10,7 +10,7 @@
 - **`ui/screens/`** — Screen-level composables and sheets:
   - Root tabs: `HomeScreen`, `SearchScreen`, `LibraryScreen`, `YipyipScreen`
   - Discovery & catalog: `AnimeDetailsScreen`, `DiscoverySeeAllScreen`, `GenresScreen`, `AiringCalendarScreen`, `BrowseResultsScreen`
-  - Personalization & hub *(v1.1.0 dev)*: `DataDashboardScreen`, `EditHomeSheet`, `RecommendationsScreen`, `SurpriseRecommendationSheet`, `WatchlistRemindersScreen`, `OnboardingScreen`, `WhatsNewSheet`
+  - Personalization & hub: `DataDashboardScreen`, `EditHomeSheet`, `RecommendationsScreen`, `SurpriseRecommendationSheet`, `WatchlistRemindersScreen`, `OnboardingScreen`, `WhatsNewSheet`
   - Management & info: `ExtensionsScreen`, `SettingsScreen`, `SubtitleSettingsScreen`, `AboutAndHelpScreens` (`AboutOtakuScreen`, `OpenSourceLicensesSheet`, `HelpGuideScreen`), `UpdateBottomSheet`
 - **`ui/player/`** — Player gestures, compact landscape Playback Settings panels, `SubtitleAppearanceScreen`, `SubtitleAppearanceHelper`, and `SubtitleSyncHelper`.
 - **`ui/stream/`** — Stream/server grouping, `StreamSelectorSheet`, and `SourceSwitcherSheet`.

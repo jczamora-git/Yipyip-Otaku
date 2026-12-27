@@ -4,9 +4,9 @@ All notable changes to **Yipyip Otaku** (`com.jeiziproductions.yipyip.otaku`) ar
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`vMAJOR.MINOR.PATCH`).
 
-## [1.1.0] - Unreleased
+## [1.1.0] - 2026-12-27
 
-**Personalization & Experience Update** (pending release).
+**Personalization & Experience Update**
 
 ### Added
 - **Persistent extension auto-restore**: Previously approved and enabled CloudStream extensions restore automatically across app restarts while respecting manual unloads and trust approvals.

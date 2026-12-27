@@ -28,10 +28,10 @@ Developed by **Jeizi Productions**.
 
 | Track | Version | Status |
 | --- | --- | --- |
-| **Latest Public Stable** | **v1.0.0** | Published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) |
-| **Current Development (`main`)** | **v1.1.0** — *Personalization & Experience Update* | In development (not yet publicly released) |
+| **Latest Public Stable** | **v1.1.0** — *Personalization & Experience Update* | Published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) |
+| **Previous Stable** | **v1.0.0** | Available on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases) |
 
-> **Important:** The features documented below include the **v1.1.0** changes currently implemented on `main`. The [latest release link](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) downloads the currently published stable release (**v1.0.0**), not v1.1.0, until the v1.1.0 release workflow is published. See [CHANGELOG.md](CHANGELOG.md) for details.
+> See [CHANGELOG.md](CHANGELOG.md) for the complete release notes for **v1.1.0** and earlier versions.
 
 ---
 
@@ -56,7 +56,7 @@ Yipyip Otaku v1.1.0 preserves the existing AniList discovery architecture rather
 - **Airing Calendar:** Upcoming episode release schedule for the next 7 days.
 - **Anime details:** Synopsis, metadata, scores, statuses, characters/cast, relations, and AniList recommendations.
 
-### Home Customization *(v1.1.0 development)*
+### Home Customization
 - **Edit Home** button in the top-right header using a horizontal reorder-lines icon.
 - **Drag-and-drop section sorting** with accessibility move up/down controls.
 - **Persistent ordering** backed by stable section IDs that automatically accommodate future sections.
@@ -67,12 +67,12 @@ Yipyip Otaku v1.1.0 preserves the existing AniList discovery architecture rather
 ### Library & Watch Progress
 - **Local watchlist** with statuses (`Watching`, `Plan to Watch`, `Completed`, `On Hold`, `Dropped`) and **Favorites**.
 - **Continue Watching** and **Watch History** with playback resume positions stored locally.
-- **Automatic episode completion** *(v1.1.0 development)*: default **90%** threshold with configurable **80%**, **90%**, and **95%** options.
+- **Automatic episode completion**: default **90%** threshold with configurable **80%**, **90%**, and **95%** options.
 - **Manual controls:** `Mark Watched` / `Mark Unwatched` overrides per episode without overwriting resume positions or changing user-selected library status.
 - **Status indicators:** `Watched` and `In Progress` badges plus watched episode counts in the episode list.
 - **Canonical episode identity:** deduplicates unique episodes across sub/dub variants and alternate streaming sources when season and episode numbers are reliable.
 
-### Data Dashboard *(v1.1.0 development)*
+### Data Dashboard
 Accessible via **Yipyip → Data**:
 - **Viewing statistics:** `Episodes Watched`, `Anime Completed`, `Currently Watching`, and `Total Watch Time`.
 - **Activity panels:** `Last Watched Episode`, `Recently Watched`, `Watching Activity`, and `Watchlist Overview`.
@@ -83,7 +83,7 @@ Accessible via **Yipyip → Data**:
   - `Yipyip → Data → Watch History`
   - `Yipyip → Data → Library / Watchlist`
 
-### Personalized Recommendations *(v1.1.0 development)*
+### Personalized Recommendations
 - **Local-first scoring** based on viewing activity, completed anime, favorites, genres, AniList community recommendations, and explicit feedback—no external AI model and no account required.
 - **Home sections:** `For You` and contextual `Because You Watched <Title>` rails appear when sufficient viewing activity exists.
 - **Dedicated page** (`Yipyip → Data → Recommendations`): permanent `For You`, `Because...`, and `Interested` tabs.
@@ -91,7 +91,7 @@ Accessible via **Yipyip → Data**:
 - **Reversible preferences:** restore hidden `Not for me` titles or clear feedback in **App Settings → Recommendations**.
 - **Surprise Recommendations:** occasional monochrome bottom sheet shown only when idle on Home after a short delay, with a 7-day cooldown, once-per-session limit, and neutral `Maybe Later` dismissal. Can be disabled in Settings without removing the permanent Recommendations page.
 
-### Smart Watchlist Reminders *(v1.1.0 development)*
+### Smart Watchlist Reminders
 Accessible via **Yipyip → Data → Watchlist Reminders**:
 - **Eligibility rules:**
   - `Watching`: inactive for **30 days** by default (configurable: 14 / 30 / 60 days) with unfinished progress.
@@ -111,10 +111,10 @@ Accessible via **Yipyip → Data → Watchlist Reminders**:
 - **Recommended suggestions** resolved dynamically from configured repositories: `RaghavAnime`, `GoTaku`, `AniKotoAnime`, `AniChan`, and `ReAnime`.
   - Extensions are **not** bundled with Yipyip Otaku; availability depends on your configured third-party repositories.
 - **Clear state distinction:** downloading/installing an extension does not automatically make it an active streaming provider until approved and loaded.
-- **Automatic extension restoration** *(v1.1.0 development)*: previously approved and enabled extensions restore automatically after app restarts while respecting manual unloads and trust settings.
+- **Automatic extension restoration**: previously approved and enabled extensions restore automatically after app restarts while respecting manual unloads and trust settings.
 - **Source matching & recovery:** automatic AniList-to-source matching, manual match correction, alternate source switching, and troubleshooting guidance.
 
-### Onboarding & What's New *(v1.1.0 development)*
+### Onboarding & What's New
 - **Four-step first-launch onboarding:**
   1. **Welcome to Yipyip Otaku**
   2. **Make It Yours**
@@ -155,12 +155,10 @@ No verified application screenshots are currently included in this repository. P
 
 Official stable APKs are published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest).
 
-1. Open the [latest stable release](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) (currently **v1.0.0**).
-2. Download the universal APK (`Yipyip-Otaku-vX.Y.Z.apk`).
+1. Open the [latest stable release](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) (**v1.1.0**).
+2. Download the universal APK (`Yipyip-Otaku-v1.1.0.apk`).
 3. Install the APK on your Android device when prompted.
 4. Check for future updates anytime via **Yipyip → Update** or **App Settings → UPDATE**.
-
-To try the in-development **v1.1.0** features before the official v1.1.0 release is published, build from `main` using the instructions below.
 
 ---
 
