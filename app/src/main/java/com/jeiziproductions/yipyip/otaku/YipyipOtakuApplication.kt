@@ -5,6 +5,9 @@ import com.jeiziproductions.yipyip.otaku.core.anilist.AniListClient
 import com.jeiziproductions.yipyip.otaku.core.anilist.AniListPersistentCache
 import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamEngineAdapter
 import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamRepositoryManager
+import com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageManager
+import com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStore
+import com.jeiziproductions.yipyip.otaku.core.downloads.OtakuDownloadManager
 import com.jeiziproductions.yipyip.otaku.core.extension.ExtensionManager
 import com.jeiziproductions.yipyip.otaku.core.library.CustomCollectionStore
 import com.jeiziproductions.yipyip.otaku.core.library.OtakuLibraryStore
@@ -44,6 +47,16 @@ class YipyipOtakuApplication : Application() {
     val sourceRouter: SourceRouter by lazy { SourceRouter(sourceRegistry) }
     val libraryStore: OtakuLibraryStore by lazy { OtakuLibraryStore(this) }
     val collectionStore: CustomCollectionStore by lazy { CustomCollectionStore(this) }
+    val downloadStore: DownloadStore by lazy { DownloadStore(this) }
+    val downloadStorageManager: DownloadStorageManager by lazy { DownloadStorageManager(this) }
+    val downloadManager: OtakuDownloadManager by lazy {
+        OtakuDownloadManager(
+            context = this,
+            okHttpClient = okHttpClient,
+            store = downloadStore,
+            storage = downloadStorageManager
+        )
+    }
     val recommendationStore: RecommendationStore by lazy { RecommendationStore(this) }
     val reminderStore: WatchlistReminderStore by lazy { WatchlistReminderStore(this) }
     val onboardingStore: OnboardingStore by lazy { OnboardingStore(this) }

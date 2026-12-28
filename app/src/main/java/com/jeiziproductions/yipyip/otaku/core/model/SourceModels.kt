@@ -151,7 +151,8 @@ data class StreamCandidate(
     val headers: Map<String, String> = emptyMap(),
     val subtitles: List<SubtitleTrack> = emptyList(),
     val audioTracks: List<AudioTrack> = emptyList(),
-    val language: String? = null
+    val language: String? = null,
+    val serverName: String? = null
 )
 
 // Manga domain models

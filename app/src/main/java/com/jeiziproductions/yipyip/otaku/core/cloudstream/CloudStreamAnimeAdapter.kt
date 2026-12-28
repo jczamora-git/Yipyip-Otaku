@@ -220,7 +220,8 @@ class CloudStreamAnimeAdapter(
                         headers = headers,
                         subtitles = collectedSubtitles.toList(),
                         audioTracks = audioTracks,
-                        language = descriptor.language
+                        language = descriptor.language,
+                        serverName = link.name.takeIf { it.isNotBlank() }
                     )
                 }
             }

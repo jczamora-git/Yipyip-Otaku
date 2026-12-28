@@ -1,11 +1,14 @@
 package com.jeiziproductions.yipyip.otaku.ui.screens
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -13,6 +16,7 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -61,7 +65,10 @@ fun LibraryScreen(
     onOpenSaved: (SavedAnimeEntry) -> Unit,
     onOpenHistoryDetails: (WatchHistoryEntry) -> Unit,
     onOpenCollection: (CustomCollection) -> Unit = {},
-    onCreateCollection: (name: String, description: String) -> Unit = { _, _ -> }
+    onCreateCollection: (name: String, description: String) -> Unit = { _, _ -> },
+    downloadCompletedCount: Int = 0,
+    downloadActiveCount: Int = 0,
+    onOpenDownloads: () -> Unit = {}
 ) {
     var localQuery by remember { mutableStateOf("") }
     var showCreateCollectionModal by remember { mutableStateOf(false) }
@@ -125,6 +132,12 @@ fun LibraryScreen(
                         modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                     )
                 }
+                LibraryDownloadsEntryRow(
+                    completedCount = downloadCompletedCount,
+                    activeCount = downloadActiveCount,
+                    onClick = onOpenDownloads,
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                )
             }
         }
 
@@ -324,6 +337,63 @@ fun LibraryScreen(
 }
 
 @Composable
+private fun LibraryDownloadsEntryRow(
+    completedCount: Int,
+    activeCount: Int,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val subtitle = buildString {
+        append("$completedCount downloaded episode${if (completedCount == 1) "" else "s"}")
+        if (activeCount > 0) append(" · $activeCount active")
+    }
+    androidx.compose.material3.Surface(
+        color = OtakuColors.Surface,
+        shape = androidx.compose.foundation.shape.RoundedCornerShape(OtakuMetrics.CardRadius),
+        border = androidx.compose.foundation.BorderStroke(0.7.dp, OtakuColors.Border),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+    ) {
+        androidx.compose.foundation.layout.Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            androidx.compose.material3.Icon(
+                imageVector = com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons.Download,
+                contentDescription = null,
+                tint = OtakuColors.TextPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(1.dp)
+            ) {
+                Text(
+                    text = "Downloads",
+                    style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
+                    color = OtakuColors.TextPrimary
+                )
+                Text(
+                    text = subtitle,
+                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
+                    color = OtakuColors.TextSecondary
+                )
+            }
+            androidx.compose.material3.Icon(
+                imageVector = com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons.ChevronRight,
+                contentDescription = "Open Downloads",
+                tint = OtakuColors.TextMuted,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+    }
+}
+
+@Composable
 private fun LibrarySavedSection(
     title: String,
     items: List<SavedAnimeEntry>,
@@ -344,7 +414,12 @@ private fun LibrarySavedSection(
             horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
         ) {
             items(items.take(12), key = { "${title}:${it.id}" }) { entry ->
-                val history = if (showProgress) watchHistory.firstOrNull { it.animeId == entry.id } else null
+                val history = if (showProgress) {
+                    watchHistory.firstOrNull {
+                        it.animeId == entry.id ||
+                            (entry.anilistId != null && entry.anilistId > 0 && it.anilistId == entry.anilistId)
+                    }
+                } else null
                 OtakuPosterCard(
                     title = entry.title,
                     posterUrl = entry.thumbnailUrl,
@@ -435,7 +510,10 @@ fun LibraryCategoryScreen(
                 } else {
                     items(savedItems, key = { it.id }) { entry ->
                         val hist = if (category == LibraryCategory.WATCHING || category == LibraryCategory.ON_HOLD) {
-                            state.watchHistory.firstOrNull { it.animeId == entry.id }
+                            state.watchHistory.firstOrNull {
+                                it.animeId == entry.id ||
+                                    (entry.anilistId != null && entry.anilistId > 0 && it.anilistId == entry.anilistId)
+                            }
                         } else null
                         OtakuPosterCard(
                             title = entry.title,

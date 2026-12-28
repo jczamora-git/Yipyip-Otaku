@@ -126,6 +126,13 @@ fun AnimeDetailsScreen(
     onOpenRecommendation: (AnimeSummary, String) -> Unit,
     onSelectEpisode: (AnimeEpisode, dubFilter: String?, seasonFilter: Int?) -> Unit,
     onSetEpisodeWatchedOverride: (AnimeEpisode, Boolean) -> Unit = { _, _ -> },
+    downloadRecords: List<com.jeiziproductions.yipyip.otaku.core.downloads.DownloadRecord> = emptyList(),
+    onRequestDownload: (AnimeEpisode) -> Unit = {},
+    onPlayOfflineEpisode: (AnimeEpisode, com.jeiziproductions.yipyip.otaku.core.downloads.DownloadRecord) -> Unit = { _, _ -> },
+    onPauseDownload: (String) -> Unit = {},
+    onResumeDownload: (String) -> Unit = {},
+    onCancelDownload: (String) -> Unit = {},
+    onShowDownload: (canonicalAnimeKey: String) -> Unit = {},
     onRetryEpisodes: () -> Unit,
     onLoadExtension: () -> Unit = {},
     onOpenExtensions: () -> Unit = {},
@@ -986,6 +993,25 @@ fun AnimeDetailsScreen(
                             ep.durationMinutes?.let { add("${it}m") }
                             if (ep.uploadDateEpochMs > 0L) add(formatEpochMillis(ep.uploadDateEpochMs))
                         }.joinToString(" • ")
+                        val epCanonKey = EpisodeCompletionLogic.canonicalEpisodeKey(
+                            animeKey = currentAnimeKey,
+                            season = ep.season,
+                            episodeNumber = ep.episodeNumber,
+                            episodeId = ep.id
+                        )
+                        val epDlKey = com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.canonicalDownloadKey(
+                            epCanonKey,
+                            ep.dubStatus
+                        )
+                        val epDownload = remember(downloadRecords, epDlKey) {
+                            downloadRecords.firstOrNull {
+                                it.state != com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.CANCELLED &&
+                                    com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.canonicalDownloadKey(
+                                        it.canonicalEpisodeKey,
+                                        it.dubStatus
+                                    ) == epDlKey
+                            }
+                        }
 
                         Surface(
                             color = if (isCurrentHistory) OtakuColors.SurfaceHighlight else OtakuColors.Surface,
@@ -1078,6 +1104,43 @@ fun AnimeDetailsScreen(
                                             color = if (isCompleted) OtakuColors.StatusSuccess else OtakuColors.TextPrimary
                                         )
                                     }
+                                    if (epDownload != null) {
+                                        val dlBadgeText = when (epDownload.state) {
+                                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.COMPLETED ->
+                                                if (!epDownload.isFileMissing) "Downloaded" else null
+                                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.QUEUED -> "Queued"
+                                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.PREPARING -> "Preparing…"
+                                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.DOWNLOADING ->
+                                                if (epDownload.hasKnownProgress) "Downloading ${(epDownload.progressFraction * 100).toInt()}%" else "Downloading…"
+                                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.PAUSED -> "Paused"
+                                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.FAILED -> "Download Failed"
+                                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.CANCELLED -> null
+                                        }
+                                        if (dlBadgeText != null) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (epDownload.state == com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.COMPLETED) {
+                                                        OtakuIcons.CheckCircle
+                                                    } else {
+                                                        OtakuIcons.Download
+                                                    },
+                                                    contentDescription = null,
+                                                    tint = OtakuColors.TextSecondary,
+                                                    modifier = Modifier.size(12.dp)
+                                                )
+                                                Text(
+                                                    text = dlBadgeText,
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = OtakuColors.TextSecondary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                    }
                                 }
 
                                 OtakuIconButton(
@@ -1151,6 +1214,162 @@ fun AnimeDetailsScreen(
                             episodeActionTarget = null
                         }
                     )
+                    if (!isAniListOnly) {
+                        val targetCanonEpKey = EpisodeCompletionLogic.canonicalEpisodeKey(
+                            animeKey = currentAnimeKey,
+                            season = targetEp.season,
+                            episodeNumber = targetEp.episodeNumber,
+                            episodeId = targetEp.id
+                        )
+                        val dlKey = com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.canonicalDownloadKey(
+                            targetCanonEpKey,
+                            targetEp.dubStatus
+                        )
+                        val dlRecord = downloadRecords.firstOrNull {
+                            it.state != com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.CANCELLED &&
+                                com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.canonicalDownloadKey(
+                                    it.canonicalEpisodeKey,
+                                    it.dubStatus
+                                ) == dlKey
+                        }
+                        when (dlRecord?.state) {
+                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.COMPLETED -> {
+                                if (!dlRecord.isFileMissing) {
+                                    OtakuSelectionRow(
+                                        title = "Play Offline",
+                                        subtitle = "${dlRecord.quality} · ${com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(dlRecord.bytesDownloaded)}",
+                                        selected = true,
+                                        onClick = {
+                                            episodeActionTarget = null
+                                            onPlayOfflineEpisode(targetEp, dlRecord)
+                                        }
+                                    )
+                                    OtakuSelectionRow(
+                                        title = "Show Download",
+                                        subtitle = "Open in Library > Downloads",
+                                        selected = false,
+                                        onClick = {
+                                            episodeActionTarget = null
+                                            onShowDownload(dlRecord.canonicalAnimeKey)
+                                        }
+                                    )
+                                } else {
+                                    OtakuSelectionRow(
+                                        title = "Download Episode",
+                                        subtitle = "Previous offline file missing — download again",
+                                        selected = false,
+                                        onClick = {
+                                            episodeActionTarget = null
+                                            onRequestDownload(targetEp)
+                                        }
+                                    )
+                                }
+                            }
+                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.QUEUED,
+                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.PREPARING,
+                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.DOWNLOADING -> {
+                                val pctText = if (dlRecord.totalBytes > 0L) {
+                                    " · ${(dlRecord.progressFraction * 100).toInt()}%"
+                                } else ""
+                                OtakuSelectionRow(
+                                    title = "Pause Download",
+                                    subtitle = "${dlRecord.state.label}$pctText",
+                                    selected = false,
+                                    onClick = {
+                                        onPauseDownload(dlRecord.downloadId)
+                                        episodeActionTarget = null
+                                    }
+                                )
+                                OtakuSelectionRow(
+                                    title = "View Download Progress",
+                                    subtitle = "Open in Library > Downloads",
+                                    selected = false,
+                                    onClick = {
+                                        episodeActionTarget = null
+                                        onShowDownload(dlRecord.canonicalAnimeKey)
+                                    }
+                                )
+                                OtakuSelectionRow(
+                                    title = "Cancel Download",
+                                    subtitle = "Stop and remove partial file",
+                                    selected = false,
+                                    onClick = {
+                                        onCancelDownload(dlRecord.downloadId)
+                                        episodeActionTarget = null
+                                    }
+                                )
+                            }
+                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.PAUSED -> {
+                                OtakuSelectionRow(
+                                    title = "Resume Download",
+                                    subtitle = "Paused · ${com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(dlRecord.bytesDownloaded)}",
+                                    selected = false,
+                                    onClick = {
+                                        onResumeDownload(dlRecord.downloadId)
+                                        episodeActionTarget = null
+                                    }
+                                )
+                                OtakuSelectionRow(
+                                    title = "View Download Progress",
+                                    subtitle = "Open in Library > Downloads",
+                                    selected = false,
+                                    onClick = {
+                                        episodeActionTarget = null
+                                        onShowDownload(dlRecord.canonicalAnimeKey)
+                                    }
+                                )
+                                OtakuSelectionRow(
+                                    title = "Cancel Download",
+                                    subtitle = "Stop and remove partial file",
+                                    selected = false,
+                                    onClick = {
+                                        onCancelDownload(dlRecord.downloadId)
+                                        episodeActionTarget = null
+                                    }
+                                )
+                            }
+                            com.jeiziproductions.yipyip.otaku.core.downloads.DownloadState.FAILED -> {
+                                OtakuSelectionRow(
+                                    title = "Choose Another Download",
+                                    subtitle = "Select a different quality, server, or stream",
+                                    selected = true,
+                                    onClick = {
+                                        episodeActionTarget = null
+                                        onRequestDownload(targetEp)
+                                    }
+                                )
+                                OtakuSelectionRow(
+                                    title = "Retry Same Download",
+                                    subtitle = dlRecord.errorMessage ?: "Download failed",
+                                    selected = false,
+                                    onClick = {
+                                        onResumeDownload(dlRecord.downloadId)
+                                        episodeActionTarget = null
+                                    }
+                                )
+                                OtakuSelectionRow(
+                                    title = "Remove Failed Download",
+                                    subtitle = "Clear failed record and partial file",
+                                    selected = false,
+                                    onClick = {
+                                        onCancelDownload(dlRecord.downloadId)
+                                        episodeActionTarget = null
+                                    }
+                                )
+                            }
+                            else -> {
+                                OtakuSelectionRow(
+                                    title = "Download Episode",
+                                    subtitle = "Save for offline playback",
+                                    selected = false,
+                                    onClick = {
+                                        episodeActionTarget = null
+                                        onRequestDownload(targetEp)
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -1203,7 +1422,7 @@ fun AnimeDetailsScreen(
                         OtakuSelectionRow(
                             title = "Auto (Recommended)",
                             subtitle = if (isAutoSelected) {
-                                "Auto - ${currentStatus?.label}"
+                                "Auto - ${currentStatus.label}"
                             } else {
                                 "Updates automatically from episode progress"
                             },

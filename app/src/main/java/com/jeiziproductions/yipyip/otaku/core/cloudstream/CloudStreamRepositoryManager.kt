@@ -59,6 +59,19 @@ class CloudStreamRepositoryManager(
     private val _restoreState = MutableStateFlow(ExtensionRestoreState.IDLE)
     val restoreState: StateFlow<ExtensionRestoreState> = _restoreState.asStateFlow()
 
+    private val _sourceInstallOrderIds = MutableStateFlow(persistence.loadSourceInstallOrder())
+    val sourceInstallOrderIds: StateFlow<List<String>> = _sourceInstallOrderIds.asStateFlow()
+
+    fun recordSourceActivatedOrder(sourceIds: List<String>) {
+        if (sourceIds.isEmpty()) return
+        val current = _sourceInstallOrderIds.value
+        val merged = (current + sourceIds.filter { it.isNotBlank() }).distinct()
+        if (merged != current) {
+            _sourceInstallOrderIds.value = merged
+            persistence.saveSourceInstallOrder(merged)
+        }
+    }
+
     private val restoreAttempted = AtomicBoolean(false)
 
     companion object {
@@ -772,7 +785,11 @@ class CloudStreamRepositoryManager(
     }
 
     private fun persistDownloadedPlugins() {
-        val persisted = _plugins.value.filter { it.isDownloaded && !it.localFilePath.isNullOrBlank() }.map {
+        val existingByKey = persistence.loadPlugins().associateBy { "${it.repoUrl}|${it.internalName}" }
+        val now = System.currentTimeMillis()
+        val persisted = _plugins.value.filter { it.isDownloaded && !it.localFilePath.isNullOrBlank() }.mapIndexed { idx, it ->
+            val prev = existingByKey["${it.repoUrl}|${it.internalName}"]
+            val stableInstallTs = prev?.installedAtMs?.takeIf { ts -> ts > 0L } ?: (now + idx)
             CloudStreamPersistence.PersistedPlugin(
                 internalName = it.internalName,
                 repoUrl = it.repoUrl,
@@ -785,7 +802,8 @@ class CloudStreamRepositoryManager(
                     it.loadState == CloudStreamPluginLoadState.FUNCTIONAL,
                 autoRestoreEnabled = it.autoRestoreEnabled ||
                     it.loadState == CloudStreamPluginLoadState.LOADED ||
-                    it.loadState == CloudStreamPluginLoadState.FUNCTIONAL
+                    it.loadState == CloudStreamPluginLoadState.FUNCTIONAL,
+                installedAtMs = stableInstallTs
             )
         }
         persistence.savePlugins(persisted)

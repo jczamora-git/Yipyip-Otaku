@@ -11,11 +11,17 @@ enum class SettingsDestination {
     AUTO_MARK_WATCHED,
     COMPLETION_THRESHOLD,
     PREFERRED_ANIME_VERSION,
+    PREFERRED_STREAMING_SOURCE,
     SUBTITLE_APPEARANCE,
+    PREFERRED_SUBTITLE_LANGUAGE,
     MANAGE_EXTENSIONS,
     RESTORE_EXTENSIONS,
     SOURCE_TROUBLESHOOTING,
     MANAGE_LIBRARY,
+    DOWNLOAD_LOCATION,
+    DOWNLOAD_WIFI_ONLY,
+    DOWNLOAD_PARALLEL_LIMIT,
+    DOWNLOAD_STORAGE_USAGE,
     CLEAR_SEARCH_HISTORY,
     CLEAR_WATCH_HISTORY,
     CLEAR_METADATA_CACHE,
@@ -97,6 +103,14 @@ object SettingsSearchIndex {
         ),
         // SUBTITLES
         SettingsSearchEntry(
+            id = "preferred_subtitle_language",
+            destination = SettingsDestination.PREFERRED_SUBTITLE_LANGUAGE,
+            section = "SUBTITLES",
+            title = "Preferred Subtitle Language",
+            description = "Default subtitle track language with English fallback",
+            keywords = listOf("subtitle", "subtitles", "language", "english", "filipino", "spanish", "japanese", "fallback", "captions")
+        ),
+        SettingsSearchEntry(
             id = "subtitle_appearance",
             destination = SettingsDestination.SUBTITLE_APPEARANCE,
             section = "SUBTITLES",
@@ -110,6 +124,14 @@ object SettingsSearchIndex {
             )
         ),
         // EXTENSIONS & SOURCES
+        SettingsSearchEntry(
+            id = "preferred_streaming_source",
+            destination = SettingsDestination.PREFERRED_STREAMING_SOURCE,
+            section = "EXTENSIONS & SOURCES",
+            title = "Preferred Streaming Source",
+            description = "Automatic priority or choose a default provider",
+            keywords = listOf("source", "streaming", "provider", "automatic", "default", "priority", "fallback", "extension")
+        ),
         SettingsSearchEntry(
             id = "manage_extensions",
             destination = SettingsDestination.MANAGE_EXTENSIONS,
@@ -133,6 +155,39 @@ object SettingsSearchIndex {
             title = "Source Troubleshooting",
             description = "Fix unloaded or incompatible sources",
             keywords = listOf("extensions", "sources", "troubleshooting", "error", "fix", "unloaded", "incompatible", "broken")
+        ),
+        // DOWNLOADS
+        SettingsSearchEntry(
+            id = "download_location",
+            destination = SettingsDestination.DOWNLOAD_LOCATION,
+            section = "DOWNLOADS",
+            title = "Download Location",
+            description = "Public Downloads, App Storage, Movies, or Custom Folder",
+            keywords = listOf("download", "downloads", "storage", "folder", "location", "gallery", "movies", "saf", "custom", "offline")
+        ),
+        SettingsSearchEntry(
+            id = "download_wifi_only",
+            destination = SettingsDestination.DOWNLOAD_WIFI_ONLY,
+            section = "DOWNLOADS",
+            title = "Wi-Fi Only Downloads",
+            description = "Pause offline downloads on metered mobile networks",
+            keywords = listOf("download", "downloads", "wifi", "wi-fi", "metered", "mobile data", "offline")
+        ),
+        SettingsSearchEntry(
+            id = "download_parallel_limit",
+            destination = SettingsDestination.DOWNLOAD_PARALLEL_LIMIT,
+            section = "DOWNLOADS",
+            title = "Parallel Downloads",
+            description = "Maximum simultaneous offline downloads",
+            keywords = listOf("download", "downloads", "parallel", "concurrent", "simultaneous", "queue", "limit")
+        ),
+        SettingsSearchEntry(
+            id = "download_storage_usage",
+            destination = SettingsDestination.DOWNLOAD_STORAGE_USAGE,
+            section = "DOWNLOADS",
+            title = "Download Storage Usage",
+            description = "Downloaded size and available device storage",
+            keywords = listOf("download", "downloads", "storage", "space", "usage", "size", "free")
         ),
         // LIBRARY & DATA
         SettingsSearchEntry(

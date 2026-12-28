@@ -108,9 +108,14 @@ import androidx.media3.ui.SubtitleView
 import com.jeiziproductions.yipyip.otaku.core.library.CustomCollectionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.SubtitleAppearancePrefs
+import com.jeiziproductions.yipyip.otaku.core.model.SourceDescriptor
 import com.jeiziproductions.yipyip.otaku.core.model.StreamCandidate
 import com.jeiziproductions.yipyip.otaku.core.model.StreamType
 import com.jeiziproductions.yipyip.otaku.core.model.SubtitleTrack
+import com.jeiziproductions.yipyip.otaku.core.player.AudioTrackCandidate
+import com.jeiziproductions.yipyip.otaku.core.player.FriendlyPlaybackError
+import com.jeiziproductions.yipyip.otaku.core.player.PlaybackErrorClassifier
+import com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic
 import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuBadge
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons
@@ -155,6 +160,9 @@ fun OtakuPlayerScreen(
     onSaveSubtitleOffset: (episodeId: String, language: String, offsetMs: Long) -> Unit = { _, _, _ -> },
     onUpdateSubtitleAppearance: (SubtitleAppearancePrefs) -> Unit = {},
     onSelectEpisode: (com.jeiziproductions.yipyip.otaku.core.model.AnimeEpisode) -> Unit,
+    onRetryEpisode: () -> Unit = {},
+    onSwitchSource: (SourceDescriptor) -> Unit = {},
+    offlineDataSourceFactoryProvider: ((headers: Map<String, String>) -> androidx.media3.datasource.DataSource.Factory)? = null,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -210,6 +218,8 @@ fun OtakuPlayerScreen(
 
     var isLandscape by rememberSaveable { mutableStateOf(true) }
     var showUpNextDrawer by remember { mutableStateOf(false) }
+    var showPlayerSourceSheet by remember { mutableStateOf(false) }
+    var showErrorDetails by remember(state.activeEpisode?.id, state.activeStream?.url) { mutableStateOf(false) }
 
     val originalBrightness = remember(activity) {
         activity?.window?.attributes?.screenBrightness
@@ -279,6 +289,7 @@ fun OtakuPlayerScreen(
             }
 
             if (errorMessage != null) {
+                val friendly = remember(errorMessage) { PlaybackErrorClassifier.classifyMessage(errorMessage) }
                 Surface(
                     color = OtakuColors.SurfaceElevated.copy(alpha = 0.96f),
                     shape = RoundedCornerShape(OtakuMetrics.CardRadius),
@@ -293,32 +304,56 @@ fun OtakuPlayerScreen(
                         verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)
                     ) {
                         Text(
-                            text = "Couldn't load $targetTitle",
+                            text = friendly.title,
                             style = MaterialTheme.typography.titleMedium,
                             color = OtakuColors.TextPrimary,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = errorMessage,
+                            text = friendly.message,
                             style = MaterialTheme.typography.bodySmall,
                             color = OtakuColors.TextSecondary
                         )
+                        friendly.recoveryHint?.let { hint ->
+                            Text(
+                                text = hint,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextMuted
+                            )
+                        }
+                        if (showErrorDetails) {
+                            Text(
+                                text = listOfNotNull(friendly.technicalCode, friendly.technicalDetail).joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextMuted,
+                                modifier = Modifier.padding(top = 2.dp)
+                            )
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)) {
-                            if (targetEpisode != null) {
+                            OtakuTextButton(
+                                onClick = onRetryEpisode,
+                                label = "Retry",
+                                color = OtakuColors.TextPrimary
+                            )
+                            if (friendly.recommendServerOrSource && state.animeSources.size > 1) {
                                 OtakuTextButton(
-                                    onClick = { onSelectEpisode(targetEpisode) },
-                                    label = "Retry",
+                                    onClick = { showPlayerSourceSheet = true },
+                                    label = "Change Source",
                                     color = OtakuColors.TextPrimary
                                 )
-                            }
-                            if (upNextList.isNotEmpty()) {
+                            } else if (upNextList.isNotEmpty()) {
                                 OtakuTextButton(
                                     onClick = { showUpNextDrawer = true },
                                     label = "Episodes",
                                     color = OtakuColors.TextPrimary
                                 )
                             }
+                            OtakuTextButton(
+                                onClick = { showErrorDetails = !showErrorDetails },
+                                label = if (showErrorDetails) "Hide" else "Details",
+                                color = OtakuColors.TextMuted
+                            )
                             OtakuTextButton(
                                 onClick = onBack,
                                 label = "Back",
@@ -384,6 +419,18 @@ fun OtakuPlayerScreen(
                 onSelectEpisode = onSelectEpisode,
                 onDismiss = { showUpNextDrawer = false }
             )
+
+            if (showPlayerSourceSheet) {
+                PlayerSourceSelectorSheet(
+                    sources = state.animeSources,
+                    currentSourceId = anime?.sourceId,
+                    onSelectSource = { src ->
+                        showPlayerSourceSheet = false
+                        onSwitchSource(src)
+                    },
+                    onDismiss = { showPlayerSourceSheet = false }
+                )
+            }
         }
         return
     }
@@ -404,7 +451,7 @@ fun OtakuPlayerScreen(
     var isLocked by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
-    var playerError by remember(stream.url) { mutableStateOf<String?>(null) }
+    var playerError by remember(stream.url) { mutableStateOf<FriendlyPlaybackError?>(null) }
     var currentPositionMs by remember { mutableLongStateOf(state.resumePositionMs) }
     var bufferedPositionMs by remember { mutableLongStateOf(0L) }
     var durationMs by remember { mutableLongStateOf(0L) }
@@ -412,24 +459,28 @@ fun OtakuPlayerScreen(
     var playbackSpeed by remember { mutableFloatStateOf(state.playerPrefs.defaultSpeed) }
     // Automatically open anime playback in landscape (restored cleanly on exit).
     var isZoomFill by remember { mutableStateOf(false) }
-    // Apply per-anime saved subtitle preference when loading a new episode/stream
-    var selectedSubtitleUrl by remember(stream.url, animePrefs.subtitlesEnabled, animePrefs.preferredSubtitleLang) {
-        val initial = when {
-            animePrefs.subtitlesEnabled == false -> null
-            !animePrefs.preferredSubtitleLang.isNullOrBlank() -> {
-                val target = normalizeSubtitleLanguage(animePrefs.preferredSubtitleLang)
-                validSubtitles.firstOrNull {
-                    it.language.equals(animePrefs.preferredSubtitleLang, ignoreCase = true) ||
-                        normalizeSubtitleLanguage(it.language).equals(target, ignoreCase = true)
-                }?.url
-            }
-            else -> null
+    // Apply per-anime or global preferred subtitle language with English fallback.
+    var selectedSubtitleUrl by remember(
+        stream.url,
+        animePrefs.subtitlesEnabled,
+        animePrefs.preferredSubtitleLang,
+        state.playerPrefs.preferredSubtitleLanguage
+    ) {
+        val initial = if (animePrefs.subtitlesEnabled == false) {
+            null
+        } else {
+            SmartLanguageLogic.resolveBestSubtitleUrl(
+                subtitles = validSubtitles,
+                globalPreferredLang = state.playerPrefs.preferredSubtitleLanguage,
+                perAnimePreferredLang = animePrefs.preferredSubtitleLang
+            )
         }
         mutableStateOf(initial)
     }
     var skipOpUsedForEpisode by remember(episode?.id) { mutableStateOf(false) }
     var audioTrackOptions by remember(stream.url) { mutableStateOf<List<OtakuAudioTrackOption>>(emptyList()) }
     var selectedAudioId by remember(stream.url) { mutableStateOf<String?>(null) }
+    var autoAudioAppliedForStream by remember(stream.url) { mutableStateOf(false) }
 
     var showSettingsOverlay by remember { mutableStateOf(false) }
     var showSubtitleAppearance by remember { mutableStateOf(false) }
@@ -460,9 +511,17 @@ fun OtakuPlayerScreen(
     val boundEpisodeId = remember(stream.url) { episode?.id }
 
     val exoPlayer = remember(stream.url, stream.headers, validSubtitles) {
-        val dataSourceFactory = OkHttpDataSource.Factory(okHttpClient).apply {
-            if (stream.headers.isNotEmpty()) {
-                setDefaultRequestProperties(stream.headers)
+        val isLocalUri = stream.url.startsWith("file://", ignoreCase = true) ||
+            stream.url.startsWith("content://", ignoreCase = true)
+        val isOfflineCachedAdaptive = !isLocalUri && stream.quality.endsWith("· Offline")
+        val dataSourceFactory: androidx.media3.datasource.DataSource.Factory = when {
+            isLocalUri -> androidx.media3.datasource.DefaultDataSource.Factory(context)
+            isOfflineCachedAdaptive && offlineDataSourceFactoryProvider != null ->
+                offlineDataSourceFactoryProvider(stream.headers)
+            else -> OkHttpDataSource.Factory(okHttpClient).apply {
+                if (stream.headers.isNotEmpty()) {
+                    setDefaultRequestProperties(stream.headers)
+                }
             }
         }
         val mediaSourceFactory = DefaultMediaSourceFactory(dataSourceFactory)
@@ -593,7 +652,24 @@ fun OtakuPlayerScreen(
                     }
                 }
                 audioTrackOptions = options
-                if (selectedAudioId == null) {
+                if (!autoAudioAppliedForStream && options.isNotEmpty()) {
+                    autoAudioAppliedForStream = true
+                    val smartResult = SmartLanguageLogic.resolveBestAudioTrack(
+                        tracks = options.map { AudioTrackCandidate(it.id, it.label, it.language, it.isDefault) },
+                        preferredVersion = state.playerPrefs.preferredAnimeVersion
+                    )
+                    val chosenOption = options.firstOrNull { it.id == smartResult.trackId }
+                    if (chosenOption != null) {
+                        selectedAudioId = chosenOption.id
+                        val chosenLang = chosenOption.language
+                        if (smartResult.matchesPreference && !chosenLang.isNullOrBlank()) {
+                            exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+                                .buildUpon()
+                                .setPreferredAudioLanguage(chosenLang)
+                                .build()
+                        }
+                    }
+                } else if (selectedAudioId == null) {
                     selectedAudioId = options.firstOrNull { it.isDefault }?.id
                 }
             }
@@ -611,7 +687,7 @@ fun OtakuPlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
-                playerError = "${error.errorCodeName}: ${error.message ?: "Playback failed"}"
+                playerError = PlaybackErrorClassifier.classify(error)
             }
         }
         exoPlayer.addListener(listener)
@@ -934,10 +1010,10 @@ fun OtakuPlayerScreen(
             }
         }
 
-        // Playback error card
+        // Friendly Playback Error card with contextual recovery actions
         playerError?.let { err ->
             Surface(
-                color = OtakuColors.SurfaceElevated.copy(alpha = 0.95f),
+                color = OtakuColors.SurfaceElevated.copy(alpha = 0.96f),
                 shape = RoundedCornerShape(OtakuMetrics.CardRadius),
                 border = BorderStroke(0.8.dp, OtakuColors.StatusError.copy(alpha = 0.55f)),
                 modifier = Modifier
@@ -949,25 +1025,47 @@ fun OtakuPlayerScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)
                 ) {
-                    Text("Playback Error", style = MaterialTheme.typography.titleMedium, color = OtakuColors.StatusError)
-                    Text(err, style = MaterialTheme.typography.bodySmall, color = OtakuColors.TextSecondary)
+                    Text(err.title, style = MaterialTheme.typography.titleMedium, color = OtakuColors.TextPrimary)
+                    Text(err.message, style = MaterialTheme.typography.bodySmall, color = OtakuColors.TextSecondary)
+                    err.recoveryHint?.let { hint ->
+                        Text(hint, style = MaterialTheme.typography.labelSmall, color = OtakuColors.TextMuted)
+                    }
+                    if (showErrorDetails) {
+                        Text(
+                            text = listOfNotNull(err.technicalCode, err.technicalDetail).joinToString(" · "),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OtakuColors.TextMuted,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)) {
                         OtakuTextButton(
                             onClick = {
                                 playerError = null
-                                exoPlayer.prepare()
-                                exoPlayer.playWhenReady = true
+                                onRetryEpisode()
                             },
                             label = "Retry",
                             color = OtakuColors.TextPrimary
                         )
-                        if (state.resolvedStreams.size > 1) {
+                        if (err.recommendServerOrSource && state.resolvedStreams.size > 1) {
                             OtakuTextButton(
                                 onClick = { showSettingsOverlay = true },
-                                label = "Servers",
+                                label = "Change Server",
                                 color = OtakuColors.TextPrimary
                             )
                         }
+                        if (err.recommendServerOrSource && state.animeSources.size > 1) {
+                            OtakuTextButton(
+                                onClick = { showPlayerSourceSheet = true },
+                                label = "Change Source",
+                                color = OtakuColors.TextPrimary
+                            )
+                        }
+                        OtakuTextButton(
+                            onClick = { showErrorDetails = !showErrorDetails },
+                            label = if (showErrorDetails) "Hide" else "Details",
+                            color = OtakuColors.TextMuted
+                        )
                         OtakuTextButton(
                             onClick = onBack,
                             label = "Back",
@@ -1411,6 +1509,117 @@ fun OtakuPlayerScreen(
             },
             onDismiss = { showUpNextDrawer = false }
         )
+
+        if (showPlayerSourceSheet) {
+            PlayerSourceSelectorSheet(
+                sources = state.animeSources,
+                currentSourceId = anime?.sourceId,
+                onSelectSource = { src ->
+                    showPlayerSourceSheet = false
+                    flushProgress(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+                    exoPlayer.pause()
+                    onSwitchSource(src)
+                },
+                onDismiss = { showPlayerSourceSheet = false }
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayerSourceSelectorSheet(
+    sources: List<SourceDescriptor>,
+    currentSourceId: String?,
+    onSelectSource: (SourceDescriptor) -> Unit,
+    onDismiss: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black.copy(alpha = 0.65f))
+            .clickable(onClick = onDismiss),
+        contentAlignment = Alignment.Center
+    ) {
+        Surface(
+            color = OtakuColors.SurfaceElevated,
+            shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+            border = BorderStroke(0.8.dp, OtakuColors.BorderStrong),
+            modifier = Modifier
+                .fillMaxWidth(0.72f)
+                .clickable(enabled = false) {}
+        ) {
+            Column(
+                modifier = Modifier.padding(OtakuMetrics.Space16),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text(
+                    text = "Change Source",
+                    style = MaterialTheme.typography.titleMedium,
+                    color = OtakuColors.TextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                if (sources.isEmpty()) {
+                    Text(
+                        text = "No active streaming sources available.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OtakuColors.TextSecondary
+                    )
+                } else {
+                    LazyColumn(
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.height(220.dp)
+                    ) {
+                        items(sources, key = { it.id }) { src ->
+                            val isCurrent = src.id == currentSourceId
+                            Surface(
+                                color = if (isCurrent) OtakuColors.SurfaceHighlight else OtakuColors.Surface,
+                                shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                                border = BorderStroke(
+                                    if (isCurrent) 1.dp else 0.7.dp,
+                                    if (isCurrent) OtakuColors.SelectedControl else OtakuColors.Border
+                                ),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onSelectSource(src) }
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = src.name,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = OtakuColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (isCurrent) {
+                                        OtakuBadge(
+                                            label = "Current",
+                                            color = OtakuColors.SelectedControlText,
+                                            background = OtakuColors.SelectedControl
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OtakuTextButton(
+                        onClick = onDismiss,
+                        label = "Cancel",
+                        color = OtakuColors.TextSecondary
+                    )
+                }
+            }
+        }
     }
 }
 

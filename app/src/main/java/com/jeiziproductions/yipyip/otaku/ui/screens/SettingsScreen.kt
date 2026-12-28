@@ -101,7 +101,13 @@ fun SettingsScreen(
     onSetReminderPlanToWatchDays: (Int) -> Unit = {},
     onSetReminderFrequencyDays: (Int) -> Unit = {},
     onShowOnboarding: () -> Unit = {},
-    onShowWhatsNew: () -> Unit = {}
+    onShowWhatsNew: () -> Unit = {},
+    downloadPrefs: com.jeiziproductions.yipyip.otaku.core.downloads.DownloadPreferences =
+        com.jeiziproductions.yipyip.otaku.core.downloads.DownloadPreferences(),
+    downloadStats: com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageStats =
+        com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageStats(),
+    onUpdateDownloadPrefs: (com.jeiziproductions.yipyip.otaku.core.downloads.DownloadPreferences) -> Unit = {},
+    onCustomDownloadFolderPicked: (android.net.Uri) -> Unit = {}
 ) {
     val context = LocalContext.current
     val prefs = state.playerPrefs
@@ -111,6 +117,17 @@ fun SettingsScreen(
     var showSpeedPicker by remember { mutableStateOf(false) }
     var showThresholdPicker by remember { mutableStateOf(false) }
     var showVersionPicker by remember { mutableStateOf(false) }
+    var showSubtitleLangPicker by remember { mutableStateOf(false) }
+    var showSourcePicker by remember { mutableStateOf(false) }
+    var showDownloadLocationPicker by remember { mutableStateOf(false) }
+    var showParallelDownloadsPicker by remember { mutableStateOf(false) }
+    val customFolderLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
+    ) { uri ->
+        if (uri != null) {
+            onCustomDownloadFolderPicked(uri)
+        }
+    }
     var showManageRecsSheet by remember { mutableStateOf(false) }
     var showWatchingDaysPicker by remember { mutableStateOf(false) }
     var showPtwDaysPicker by remember { mutableStateOf(false) }
@@ -133,10 +150,16 @@ fun SettingsScreen(
     val showAutoMark = show(SettingsDestination.AUTO_MARK_WATCHED)
     val showThreshold = show(SettingsDestination.COMPLETION_THRESHOLD)
     val showPreferredVersion = show(SettingsDestination.PREFERRED_ANIME_VERSION)
+    val showPreferredSource = show(SettingsDestination.PREFERRED_STREAMING_SOURCE)
+    val showPreferredSubLang = show(SettingsDestination.PREFERRED_SUBTITLE_LANGUAGE)
     val showSubtitles = show(SettingsDestination.SUBTITLE_APPEARANCE)
     val showManageExt = show(SettingsDestination.MANAGE_EXTENSIONS)
     val showRestoreExt = show(SettingsDestination.RESTORE_EXTENSIONS)
     val showSourceHelp = show(SettingsDestination.SOURCE_TROUBLESHOOTING)
+    val showDlLocation = show(SettingsDestination.DOWNLOAD_LOCATION)
+    val showDlWifi = show(SettingsDestination.DOWNLOAD_WIFI_ONLY)
+    val showDlParallel = show(SettingsDestination.DOWNLOAD_PARALLEL_LIMIT)
+    val showDlUsage = show(SettingsDestination.DOWNLOAD_STORAGE_USAGE)
     val showLibrary = show(SettingsDestination.MANAGE_LIBRARY)
     val showSearchHist = show(SettingsDestination.CLEAR_SEARCH_HISTORY)
     val showWatchHist = show(SettingsDestination.CLEAR_WATCH_HISTORY)
@@ -171,6 +194,8 @@ fun SettingsScreen(
             SettingsDestination.PLAYBACK_SPEED -> showSpeedPicker = true
             SettingsDestination.COMPLETION_THRESHOLD -> showThresholdPicker = true
             SettingsDestination.PREFERRED_ANIME_VERSION -> showVersionPicker = true
+            SettingsDestination.PREFERRED_STREAMING_SOURCE -> showSourcePicker = true
+            SettingsDestination.PREFERRED_SUBTITLE_LANGUAGE -> showSubtitleLangPicker = true
             SettingsDestination.SUBTITLE_APPEARANCE -> onOpenSubtitleSettings()
             SettingsDestination.MANAGE_EXTENSIONS -> onOpenExtensions()
             SettingsDestination.RESTORE_EXTENSIONS -> {
@@ -178,6 +203,18 @@ fun SettingsScreen(
                 Toast.makeText(context, "Restoring approved extensions...", Toast.LENGTH_SHORT).show()
             }
             SettingsDestination.SOURCE_TROUBLESHOOTING -> onOpenHelp(HelpTopic.TROUBLESHOOTING)
+            SettingsDestination.DOWNLOAD_LOCATION -> showDownloadLocationPicker = true
+            SettingsDestination.DOWNLOAD_WIFI_ONLY -> {
+                onUpdateDownloadPrefs(downloadPrefs.copy(wifiOnly = !downloadPrefs.wifiOnly))
+            }
+            SettingsDestination.DOWNLOAD_PARALLEL_LIMIT -> showParallelDownloadsPicker = true
+            SettingsDestination.DOWNLOAD_STORAGE_USAGE -> {
+                Toast.makeText(
+                    context,
+                    "${com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(downloadStats.totalDownloadedBytes)} used · ${com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(downloadStats.availableDeviceBytes)} free",
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
             SettingsDestination.MANAGE_LIBRARY -> onOpenLibrary()
             SettingsDestination.CLEAR_SEARCH_HISTORY -> pendingConfirm = DestructiveSettingAction.CLEAR_SEARCH_HISTORY
             SettingsDestination.CLEAR_WATCH_HISTORY -> pendingConfirm = DestructiveSettingAction.CLEAR_WATCH_HISTORY
@@ -258,6 +295,17 @@ fun SettingsScreen(
                             SettingsDestination.PLAYBACK_SPEED -> "${prefs.defaultSpeed}x"
                             SettingsDestination.COMPLETION_THRESHOLD -> "${prefs.watchedThresholdPercent}%"
                             SettingsDestination.PREFERRED_ANIME_VERSION -> prefs.preferredAnimeVersion.label
+                            SettingsDestination.PREFERRED_STREAMING_SOURCE -> com.jeiziproductions.yipyip.otaku.core.matching.SourcePriorityLogic.resolvePreferredLabel(
+                                prefs.preferredStreamingSourceId,
+                                state.animeSources
+                            )
+                            SettingsDestination.PREFERRED_SUBTITLE_LANGUAGE -> com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.displayNameForCode(
+                                prefs.preferredSubtitleLanguage
+                            )
+                            SettingsDestination.DOWNLOAD_LOCATION -> downloadPrefs.storageLocation.label
+                            SettingsDestination.DOWNLOAD_WIFI_ONLY -> if (downloadPrefs.wifiOnly) "On" else "Off"
+                            SettingsDestination.DOWNLOAD_PARALLEL_LIMIT -> "${downloadPrefs.parallelDownloads}"
+                            SettingsDestination.DOWNLOAD_STORAGE_USAGE -> com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(downloadStats.totalDownloadedBytes)
                             SettingsDestination.AUTOPLAY -> if (prefs.autoPlayNext) "On" else "Off"
                             SettingsDestination.AUTO_MARK_WATCHED -> if (prefs.autoMarkWatched) "On" else "Off"
                             SettingsDestination.PERSONALIZED_RECOMMENDATIONS -> if (state.recommendationPrefs.personalizedEnabled) "On" else "Off"
@@ -353,31 +401,61 @@ fun SettingsScreen(
         }
 
         // 3. SUBTITLES
-        if (showSubtitles) {
+        if (showSubtitles || showPreferredSubLang) {
             item(key = "sec_subtitles") {
                 SettingsGroup(
                     title = "SUBTITLES",
                     modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                 ) {
-                    SettingsRow(
-                        icon = OtakuIcons.Subtitles,
-                        title = "Subtitle Appearance",
-                        subtitle = "Position, size, font, colors & styling",
-                        onClick = onOpenSubtitleSettings
-                    )
+                    var rendered = false
+                    if (showPreferredSubLang) {
+                        SettingsRow(
+                            icon = OtakuIcons.Subtitles,
+                            title = "Preferred Subtitle Language",
+                            subtitle = "Falls back to English when unavailable",
+                            trailingValue = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.displayNameForCode(
+                                prefs.preferredSubtitleLanguage
+                            ),
+                            onClick = { showSubtitleLangPicker = true }
+                        )
+                        rendered = true
+                    }
+                    if (showSubtitles) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Subtitles,
+                            title = "Subtitle Appearance",
+                            subtitle = "Position, size, font, colors & styling",
+                            onClick = onOpenSubtitleSettings
+                        )
+                    }
                 }
             }
         }
 
         // 4. EXTENSIONS & SOURCES
-        if (showManageExt || showRestoreExt || showSourceHelp) {
+        if (showPreferredSource || showManageExt || showRestoreExt || showSourceHelp) {
             item(key = "sec_extensions") {
                 SettingsGroup(
                     title = "EXTENSIONS & SOURCES",
                     modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                 ) {
                     var rendered = false
+                    if (showPreferredSource) {
+                        SettingsRow(
+                            icon = OtakuIcons.Extensions,
+                            title = "Preferred Streaming Source",
+                            subtitle = "Automatic priority or default provider",
+                            trailingValue = com.jeiziproductions.yipyip.otaku.core.matching.SourcePriorityLogic.resolvePreferredLabel(
+                                prefs.preferredStreamingSourceId,
+                                state.animeSources
+                            ),
+                            onClick = { showSourcePicker = true }
+                        )
+                        rendered = true
+                    }
                     if (showManageExt) {
+                        if (rendered) SettingsInsetDivider()
                         SettingsRow(
                             icon = OtakuIcons.Extensions,
                             title = "Manage Extensions",
@@ -410,6 +488,65 @@ fun SettingsScreen(
                             title = "Source Troubleshooting",
                             subtitle = "Fix unloaded or incompatible sources",
                             onClick = { onOpenHelp(HelpTopic.TROUBLESHOOTING) }
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4b. DOWNLOADS
+        if (showDlLocation || showDlWifi || showDlParallel || showDlUsage) {
+            item(key = "sec_downloads") {
+                SettingsGroup(
+                    title = "DOWNLOADS",
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                ) {
+                    var rendered = false
+                    if (showDlLocation) {
+                        SettingsRow(
+                            icon = OtakuIcons.Download,
+                            title = "Download Location",
+                            subtitle = downloadPrefs.storageLocation.description,
+                            trailingValue = when (downloadPrefs.storageLocation) {
+                                com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.PUBLIC_DOWNLOADS -> "Downloads"
+                                com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.APP_STORAGE -> "App"
+                                com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.MOVIES_GALLERY -> "Movies"
+                                com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.CUSTOM_FOLDER -> "Custom"
+                            },
+                            onClick = { showDownloadLocationPicker = true }
+                        )
+                        rendered = true
+                    }
+                    if (showDlWifi) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsSwitchRow(
+                            icon = OtakuIcons.Refresh,
+                            title = "Wi-Fi Only",
+                            subtitle = "Pause downloads on metered mobile networks",
+                            checked = downloadPrefs.wifiOnly,
+                            onCheckedChange = { checked -> onUpdateDownloadPrefs(downloadPrefs.copy(wifiOnly = checked)) }
+                        )
+                        rendered = true
+                    }
+                    if (showDlParallel) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Extensions,
+                            title = "Parallel Downloads",
+                            subtitle = "Simultaneous offline downloads (default: 2)",
+                            trailingValue = "${downloadPrefs.parallelDownloads}",
+                            onClick = { showParallelDownloadsPicker = true }
+                        )
+                        rendered = true
+                    }
+                    if (showDlUsage) {
+                        if (rendered) SettingsInsetDivider()
+                        SettingsRow(
+                            icon = OtakuIcons.Info,
+                            title = "Storage Usage",
+                            subtitle = "${downloadStats.completedCount} completed · ${downloadStats.queuedCount} queued · ${downloadStats.activeCount} active",
+                            trailingValue = "${com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(downloadStats.totalDownloadedBytes)} / ${com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(downloadStats.availableDeviceBytes)} free",
+                            onClick = {}
                         )
                     }
                 }
@@ -836,6 +973,190 @@ fun SettingsScreen(
                         onClick = {
                             onUpdatePlayerPrefs(prefs.copy(preferredAnimeVersion = version))
                             showVersionPicker = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // Preferred Subtitle Language Selector Modal
+    if (showSubtitleLangPicker) {
+        OtakuAdaptiveModal(
+            title = "Preferred Subtitle Language",
+            subtitle = "Used automatically with English fallback",
+            onDismiss = { showSubtitleLangPicker = false },
+            footer = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OtakuOutlinedButton(onClick = { showSubtitleLangPicker = false }, compact = true) {
+                        Text("Close", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.SUPPORTED_SUBTITLE_LANGUAGES.forEach { (code, label) ->
+                    OtakuSelectionRow(
+                        title = if (code == com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE) {
+                            "$label (Default)"
+                        } else {
+                            label
+                        },
+                        subtitle = if (code == com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE) {
+                            "Default subtitle language and fallback"
+                        } else {
+                            "Falls back to English when unavailable"
+                        },
+                        selected = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.normalizeCode(
+                            prefs.preferredSubtitleLanguage
+                        ) == code,
+                        onClick = {
+                            onUpdatePlayerPrefs(prefs.copy(preferredSubtitleLanguage = code))
+                            showSubtitleLangPicker = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // Preferred Streaming Source Selector Modal
+    if (showSourcePicker) {
+        OtakuAdaptiveModal(
+            title = "Preferred Streaming Source",
+            subtitle = "Automatically falls back if unavailable",
+            onDismiss = { showSourcePicker = false },
+            footer = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OtakuOutlinedButton(onClick = { showSourcePicker = false }, compact = true) {
+                        Text("Close", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                val autoId = com.jeiziproductions.yipyip.otaku.core.matching.SourcePriorityLogic.AUTO_SOURCE_ID
+                OtakuSelectionRow(
+                    title = "Automatic (Default)",
+                    subtitle = "First installed active source, then fallback",
+                    selected = prefs.preferredStreamingSourceId.isBlank() || prefs.preferredStreamingSourceId == autoId,
+                    onClick = {
+                        onUpdatePlayerPrefs(prefs.copy(preferredStreamingSourceId = autoId))
+                        showSourcePicker = false
+                    }
+                )
+                state.animeSources.forEach { src ->
+                    OtakuSelectionRow(
+                        title = src.name,
+                        subtitle = "Prioritize ${src.name} first when matching anime",
+                        selected = prefs.preferredStreamingSourceId == src.id,
+                        onClick = {
+                            onUpdatePlayerPrefs(prefs.copy(preferredStreamingSourceId = src.id))
+                            showSourcePicker = false
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // Download Location Selector Modal
+    if (showDownloadLocationPicker) {
+        OtakuAdaptiveModal(
+            title = "Download Location",
+            subtitle = "Changing location does not move or erase existing files",
+            onDismiss = { showDownloadLocationPicker = false },
+            footer = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OtakuOutlinedButton(onClick = { showDownloadLocationPicker = false }, compact = true) {
+                        Text("Close", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.entries.forEach { loc ->
+                    OtakuSelectionRow(
+                        title = loc.label,
+                        subtitle = loc.description,
+                        selected = downloadPrefs.storageLocation == loc,
+                        onClick = {
+                            showDownloadLocationPicker = false
+                            if (loc == com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.CUSTOM_FOLDER) {
+                                customFolderLauncher.launch(null)
+                            } else {
+                                onUpdateDownloadPrefs(downloadPrefs.copy(storageLocation = loc))
+                            }
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    // Parallel Downloads Selector Modal
+    if (showParallelDownloadsPicker) {
+        OtakuAdaptiveModal(
+            title = "Parallel Downloads",
+            subtitle = "Maximum simultaneous offline downloads",
+            onDismiss = { showParallelDownloadsPicker = false },
+            footer = {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OtakuOutlinedButton(onClick = { showParallelDownloadsPicker = false }, compact = true) {
+                        Text("Close", maxLines = 1, softWrap = false)
+                    }
+                }
+            }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                (1..4).forEach { count ->
+                    OtakuSelectionRow(
+                        title = if (count == 2) "$count (Default)" else "$count",
+                        subtitle = if (count == 1) "Download one episode at a time" else "Up to $count simultaneous downloads",
+                        selected = downloadPrefs.parallelDownloads == count,
+                        onClick = {
+                            onUpdateDownloadPrefs(downloadPrefs.copy(parallelDownloads = count))
+                            showParallelDownloadsPicker = false
                         }
                     )
                 }

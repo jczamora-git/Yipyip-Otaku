@@ -21,7 +21,8 @@ class CloudStreamPersistence(context: Context) {
         val localFilePath: String,
         val sha256: String?,
         val userApproved: Boolean,
-        val autoRestoreEnabled: Boolean = false
+        val autoRestoreEnabled: Boolean = false,
+        val installedAtMs: Long = 0L
     )
 
     fun saveRepoUrls(urls: List<String>) {
@@ -56,6 +57,7 @@ class CloudStreamPersistence(context: Context) {
                     p.sha256?.let { put("sha256", it) }
                     put("userApproved", p.userApproved)
                     put("autoRestoreEnabled", p.autoRestoreEnabled)
+                    if (p.installedAtMs > 0L) put("installedAtMs", p.installedAtMs)
                 }
             )
         }
@@ -89,9 +91,29 @@ class CloudStreamPersistence(context: Context) {
                             localFilePath = path,
                             sha256 = obj.optString("sha256").takeIf { it.isNotBlank() },
                             userApproved = approved,
-                            autoRestoreEnabled = autoRestore
+                            autoRestoreEnabled = autoRestore,
+                            installedAtMs = obj.optLong("installedAtMs", 0L)
                         )
                     )
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    fun saveSourceInstallOrder(sourceIds: List<String>) {
+        val arr = JSONArray()
+        sourceIds.distinct().forEach { id -> if (id.isNotBlank()) arr.put(id) }
+        prefs.edit().putString(KEY_SOURCE_ORDER, arr.toString()).apply()
+    }
+
+    fun loadSourceInstallOrder(): List<String> {
+        val raw = prefs.getString(KEY_SOURCE_ORDER, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            buildList {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i).trim()
+                    if (id.isNotEmpty()) add(id)
                 }
             }
         }.getOrDefault(emptyList())
@@ -101,5 +123,6 @@ class CloudStreamPersistence(context: Context) {
         private const val PREFS_NAME = "yipyip_otaku_cloudstream_prefs"
         private const val KEY_REPOS = "repo_urls"
         private const val KEY_PLUGINS = "downloaded_plugins"
+        private const val KEY_SOURCE_ORDER = "source_install_order"
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
@@ -25,8 +26,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -375,6 +379,11 @@ fun OtakuAppRoot(
             onSaveSubtitleOffset = vm::saveSubtitleOffset,
             onUpdateSubtitleAppearance = vm::updateSubtitleAppearance,
             onSelectEpisode = vm::playEpisodeDirect,
+            onRetryEpisode = vm::retryCurrentEpisode,
+            onSwitchSource = vm::switchPlayerToSource,
+            offlineDataSourceFactoryProvider = { headers ->
+                app.downloadManager.createOfflineReadOnlyDataSourceFactory(headers)
+            },
             onBack = { vm.navigateBack() }
         )
         return
@@ -531,6 +540,9 @@ fun OtakuAppRoot(
     }
 
     if (overlay == OtakuOverlay.SettingsRoute) {
+        val dlPrefs by app.downloadStore.preferences.collectAsStateWithLifecycle()
+        val dlRecords by app.downloadStore.records.collectAsStateWithLifecycle()
+        val dlStats = remember(dlRecords) { app.downloadManager.getStats() }
         SettingsScreen(
             state = state,
             autoCheckUpdates = autoCheckUpdates,
@@ -550,6 +562,18 @@ fun OtakuAppRoot(
             onClearSearchHistory = vm::clearSearchHistory,
             onClearWatchHistory = vm::clearWatchHistory,
             onClearMetadataCache = vm::clearMetadataCache,
+            downloadPrefs = dlPrefs,
+            downloadStats = dlStats,
+            onUpdateDownloadPrefs = app.downloadManager::updatePreferences,
+            onCustomDownloadFolderPicked = { uri ->
+                app.downloadStorageManager.persistCustomFolderPermission(uri)
+                app.downloadManager.updatePreferences(
+                    dlPrefs.copy(
+                        storageLocation = com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.CUSTOM_FOLDER,
+                        customTreeUri = uri.toString()
+                    )
+                )
+            },
             onSetPersonalizedRecs = vm::setPersonalizedRecommendationsEnabled,
             onSetSurpriseRecs = vm::setSurpriseRecommendationsEnabled,
             onUndoRejectedRec = vm::undoRecommendationNotForMe,
@@ -600,6 +624,70 @@ fun OtakuAppRoot(
             prefs = state.playerPrefs.subtitleAppearance,
             onUpdatePrefs = vm::updateSubtitleAppearance,
             onBack = { vm.navigateBack() }
+        )
+        return
+    }
+
+    if (overlay == OtakuOverlay.DownloadsRoute) {
+        val dlRecords by app.downloadStore.records.collectAsStateWithLifecycle()
+        val dlStats = remember(dlRecords) { app.downloadManager.getStats() }
+        com.jeiziproductions.yipyip.otaku.ui.screens.DownloadsOverviewScreen(
+            records = dlRecords,
+            stats = dlStats,
+            onBack = { vm.navigateBack() },
+            onOpenSettings = { vm.openSettings() },
+            onOpenAnimeDetails = vm::openAnimeDownloadDetails,
+            onPause = app.downloadManager::pause,
+            onResume = app.downloadManager::resume,
+            onCancel = app.downloadManager::cancel,
+            onRetry = app.downloadManager::retry,
+            onRemove = app.downloadManager::delete,
+            onChooseAnother = { record ->
+                val summary = com.jeiziproductions.yipyip.otaku.core.model.AnimeSummary(
+                    id = record.animeId,
+                    url = record.episodeUrl,
+                    title = record.animeTitle,
+                    thumbnailUrl = record.thumbnailUrl,
+                    sourceId = record.sourceId
+                )
+                vm.openAnime(summary, sourceNameHint = record.sourceName)
+            }
+        )
+        return
+    }
+
+    if (overlay is OtakuOverlay.AnimeDownloadDetailsRoute) {
+        val dlRecords by app.downloadStore.records.collectAsStateWithLifecycle()
+        com.jeiziproductions.yipyip.otaku.ui.screens.AnimeDownloadDetailsScreen(
+            canonicalAnimeKey = overlay.canonicalAnimeKey,
+            records = dlRecords,
+            onBack = { vm.navigateBack() },
+            onPlayOffline = { record ->
+                val playable = app.downloadManager.resolvePlayableOfflineCandidate(
+                    canonicalEpisodeKey = record.canonicalEpisodeKey,
+                    dubStatus = record.dubStatus
+                )
+                if (playable != null) {
+                    val ep = com.jeiziproductions.yipyip.otaku.core.model.AnimeEpisode(
+                        id = record.episodeId,
+                        url = record.episodeUrl,
+                        name = record.episodeName,
+                        episodeNumber = record.episodeNumber,
+                        season = record.season,
+                        dubStatus = record.dubStatus
+                    )
+                    vm.startPlayback(ep, playable)
+                } else {
+                    android.widget.Toast.makeText(
+                        app,
+                        "This downloaded episode is no longer available on your device.",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onDeleteDownload = app.downloadManager::delete,
+            onDeleteAll = { ids -> ids.forEach(app.downloadManager::delete) },
+            onRetry = app.downloadManager::retry
         )
         return
     }
@@ -684,6 +772,14 @@ fun OtakuAppRoot(
     }
 
     if (overlay == OtakuOverlay.AnimeDetailsRoute) {
+        val downloadRecords by app.downloadStore.records.collectAsStateWithLifecycle()
+        val downloadPrefs by app.downloadStore.preferences.collectAsStateWithLifecycle()
+        val dlScope = rememberCoroutineScope()
+        var downloadTargetEpisode by remember { mutableStateOf<com.jeiziproductions.yipyip.otaku.core.model.AnimeEpisode?>(null) }
+        var downloadCandidates by remember { mutableStateOf<List<com.jeiziproductions.yipyip.otaku.core.model.StreamCandidate>>(emptyList()) }
+        var isResolvingDownload by remember { mutableStateOf(false) }
+        var downloadResolveError by remember { mutableStateOf<String?>(null) }
+
         AnimeDetailsScreen(
             state = state,
             onBack = { vm.navigateBack() },
@@ -711,6 +807,53 @@ fun OtakuAppRoot(
                 vm.resolveEpisode(ep, dubFilter = dub, seasonFilter = season)
             },
             onSetEpisodeWatchedOverride = vm::setEpisodeWatchedOverride,
+            downloadRecords = downloadRecords,
+            onRequestDownload = { ep ->
+                val curAnime = state.currentAnime ?: return@AnimeDetailsScreen
+                downloadTargetEpisode = ep
+                downloadCandidates = emptyList()
+                downloadResolveError = null
+                isResolvingDownload = true
+                dlScope.launch {
+                    when (val res = app.sourceRouter.resolveStreams(curAnime.sourceId, ep)) {
+                        is com.jeiziproductions.yipyip.otaku.core.error.SourceResult.Success -> {
+                            val supported = res.data.filter {
+                                com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.detectFormat(it) != null
+                            }
+                            downloadCandidates = supported
+                            downloadResolveError = if (supported.isEmpty()) {
+                                "No downloadable streams were returned for this episode."
+                            } else null
+                            isResolvingDownload = false
+                        }
+                        is com.jeiziproductions.yipyip.otaku.core.error.SourceResult.Failure -> {
+                            downloadResolveError = res.error.message
+                            isResolvingDownload = false
+                        }
+                    }
+                }
+            },
+            onPlayOfflineEpisode = { ep, record ->
+                val playable = app.downloadManager.resolvePlayableOfflineCandidate(
+                    canonicalEpisodeKey = record.canonicalEpisodeKey,
+                    dubStatus = record.dubStatus
+                )
+                if (playable != null) {
+                    vm.startPlayback(ep, playable)
+                } else {
+                    android.widget.Toast.makeText(
+                        app,
+                        "Offline file is unavailable or missing.",
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
+            },
+            onPauseDownload = app.downloadManager::pause,
+            onResumeDownload = app.downloadManager::resume,
+            onCancelDownload = app.downloadManager::cancel,
+            onShowDownload = { canonicalAnimeKey ->
+                vm.openAnimeDownloadDetails(canonicalAnimeKey)
+            },
             onRetryEpisodes = vm::retryLoadEpisodes,
             onLoadExtension = vm::loadExtensionForCurrentAnime,
             onOpenExtensions = vm::openExtensionsFromDetails,
@@ -718,6 +861,66 @@ fun OtakuAppRoot(
             onSetDefaultServer = vm::setPreferredServerHost,
             onDismissStreamPicker = vm::dismissStreamPicker
         )
+
+        downloadTargetEpisode?.let { targetEp ->
+            val currentSourceId = state.currentAnime?.sourceId.orEmpty()
+            val serverSuccessCounts = remember(downloadTargetEpisode) { app.downloadManager.getServerSuccessCounts() }
+            val activeFailedUrls = remember(downloadTargetEpisode) { app.downloadManager.getActiveFailedUrls() }
+            com.jeiziproductions.yipyip.otaku.ui.screens.DownloadEpisodeSheet(
+                episode = targetEp,
+                sourceId = currentSourceId,
+                candidates = downloadCandidates,
+                isLoading = isResolvingDownload,
+                errorMessage = downloadResolveError,
+                downloadPrefs = downloadPrefs,
+                serverSuccessCounts = serverSuccessCounts,
+                failedUrls = activeFailedUrls,
+                onConfirmDownload = { candidate, fallbacks ->
+                    val curAnime = state.currentAnime ?: return@DownloadEpisodeSheet
+                    val alId = state.animeDetails?.anilistId ?: state.currentAniListMedia?.id
+                    val canonAnimeKey = com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic.canonicalAnimeKey(
+                        anilistId = alId,
+                        sourceId = curAnime.sourceId,
+                        animeId = curAnime.id
+                    )
+                    val canonEpKey = com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic.canonicalEpisodeKey(
+                        animeKey = canonAnimeKey,
+                        season = targetEp.season,
+                        episodeNumber = targetEp.episodeNumber,
+                        episodeId = targetEp.id
+                    )
+                    val subUrl = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.resolveBestSubtitleUrl(
+                        subtitles = candidate.subtitles,
+                        globalPreferredLang = state.playerPrefs.preferredSubtitleLanguage
+                    )
+                    val chosenSub = candidate.subtitles.firstOrNull { it.url == subUrl }
+                    val result = app.downloadManager.enqueueChecked(
+                        canonicalAnimeKey = canonAnimeKey,
+                        canonicalEpisodeKey = canonEpKey,
+                        anilistId = alId,
+                        anime = curAnime,
+                        sourceName = state.currentSourceName.ifBlank { curAnime.sourceId },
+                        episode = targetEp,
+                        stream = candidate,
+                        subtitleTrack = chosenSub,
+                        fallbackCandidates = fallbacks
+                    )
+                    downloadTargetEpisode = null
+                    val toastMsg = when (result) {
+                        is com.jeiziproductions.yipyip.otaku.core.downloads.OtakuDownloadManager.EnqueueResult.Enqueued ->
+                            "Added ${targetEp.name} to downloads."
+                        is com.jeiziproductions.yipyip.otaku.core.downloads.OtakuDownloadManager.EnqueueResult.AlreadyActive ->
+                            "This episode is already downloading."
+                        is com.jeiziproductions.yipyip.otaku.core.downloads.OtakuDownloadManager.EnqueueResult.AlreadyCompleted ->
+                            "This episode is already downloaded."
+                        is com.jeiziproductions.yipyip.otaku.core.downloads.OtakuDownloadManager.EnqueueResult.Unsupported ->
+                            result.message
+                    }
+                    android.widget.Toast.makeText(app, toastMsg, android.widget.Toast.LENGTH_SHORT).show()
+                },
+                onDismiss = { downloadTargetEpisode = null }
+            )
+        }
         return
     }
 
@@ -765,19 +968,26 @@ fun OtakuAppRoot(
                         onClearHistory = vm::clearSearchHistory,
                         onOpenExtensions = vm::openExtensions
                     )
-                    OtakuTab.LIBRARY -> LibraryScreen(
-                        state = state,
-                        onOpenSearch = { vm.selectTab(OtakuTab.SEARCH) },
-                        onOpenCategory = vm::openLibraryCategory,
-                        onOpenSaved = { entry ->
-                            vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
-                        },
-                        onOpenHistoryDetails = { entry ->
-                            vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
-                        },
-                        onOpenCollection = { col -> vm.openCollection(col.id) },
-                        onCreateCollection = { name, desc -> vm.createCollection(name, desc) }
-                    )
+                    OtakuTab.LIBRARY -> {
+                        val libDlRecords by app.downloadStore.records.collectAsStateWithLifecycle()
+                        val libDlStats = remember(libDlRecords) { app.downloadManager.getStats() }
+                        LibraryScreen(
+                            state = state,
+                            onOpenSearch = { vm.selectTab(OtakuTab.SEARCH) },
+                            onOpenCategory = vm::openLibraryCategory,
+                            onOpenSaved = { entry ->
+                                vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
+                            },
+                            onOpenHistoryDetails = { entry ->
+                                vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
+                            },
+                            onOpenCollection = { col -> vm.openCollection(col.id) },
+                            onCreateCollection = { name, desc -> vm.createCollection(name, desc) },
+                            downloadCompletedCount = libDlStats.completedCount,
+                            downloadActiveCount = libDlStats.activeCount,
+                            onOpenDownloads = vm::openDownloads
+                        )
+                    }
                     OtakuTab.YIPYIP -> YipyipScreen(
                         state = state,
                         hasUpdateAvailable = hasUpdateAvailable,

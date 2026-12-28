@@ -191,6 +191,84 @@ object EpisodeCompletionLogic {
         }
         return match ?: availableOptions.firstOrNull()
     }
+
+    /**
+     * Deduplicates watch history into one representative card per canonical anime identity
+     * (preferring verified AniList IDs, falling back to `source:$sourceId:$animeId`).
+     *
+     * Picks the entry with the highest [WatchHistoryEntry.updatedAtMs] so the latest valid
+     * playback activity drives both subtitle and recent ordering. Preserves missing metadata
+     * (such as `anilistId` or `thumbnailUrl`) from other entries in the same canonical group.
+     * Never merges entries whose identity is uncertain.
+     */
+    fun deduplicateWatchHistory(
+        entries: List<WatchHistoryEntry>,
+        resolveAniListId: (String) -> Int? = { null }
+    ): List<WatchHistoryEntry> {
+        if (entries.size <= 1) return entries
+        val grouped = LinkedHashMap<String, MutableList<WatchHistoryEntry>>()
+        entries.forEach { entry ->
+            val aid = entry.anilistId?.takeIf { it > 0 } ?: resolveAniListId(entry.animeId)?.takeIf { it > 0 }
+            val key = canonicalAnimeKey(aid, entry.sourceId, entry.animeId)
+            grouped.getOrPut(key) { mutableListOf() }.add(entry)
+        }
+        return grouped.values.map { group ->
+            val latest = group.maxByOrNull { it.updatedAtMs } ?: group.first()
+            val mergedAniListId = latest.anilistId?.takeIf { it > 0 }
+                ?: group.firstNotNullOfOrNull { it.anilistId?.takeIf { id -> id > 0 } }
+                ?: resolveAniListId(latest.animeId)?.takeIf { it > 0 }
+            val mergedThumb = latest.thumbnailUrl ?: group.firstNotNullOfOrNull { it.thumbnailUrl }
+            if (mergedAniListId == latest.anilistId && mergedThumb == latest.thumbnailUrl) {
+                latest
+            } else {
+                latest.copy(
+                    anilistId = mergedAniListId,
+                    thumbnailUrl = mergedThumb
+                )
+            }
+        }.sortedByDescending { it.updatedAtMs }
+    }
+
+    /**
+     * Deduplicates saved anime entries into one canonical representation per anime identity.
+     * Preserves favorites, verified AniList IDs, thumbnails, media types, and explicit MANUAL
+     * watchlist status overrides when reconciling older source-specific duplicates.
+     * Never merges entries whose identity is uncertain.
+     */
+    fun deduplicateSavedAnime(
+        entries: List<SavedAnimeEntry>,
+        resolveAniListId: (String) -> Int? = { null }
+    ): List<SavedAnimeEntry> {
+        if (entries.size <= 1) return entries
+        val grouped = LinkedHashMap<String, MutableList<SavedAnimeEntry>>()
+        entries.forEach { entry ->
+            val aid = entry.anilistId?.takeIf { it > 0 } ?: resolveAniListId(entry.id)?.takeIf { it > 0 }
+            val key = canonicalAnimeKey(aid, entry.sourceId, entry.id)
+            grouped.getOrPut(key) { mutableListOf() }.add(entry)
+        }
+        return grouped.values.map { group ->
+            if (group.size == 1) {
+                val single = group.first()
+                val aid = single.anilistId?.takeIf { it > 0 } ?: resolveAniListId(single.id)?.takeIf { it > 0 }
+                if (aid != single.anilistId) single.copy(anilistId = aid) else single
+            } else {
+                val primary = group.maxByOrNull { it.addedAtMs } ?: group.first()
+                val manualOverride = group.firstOrNull { it.statusMode == WatchlistStatusMode.MANUAL && it.status != null }
+                val mergedAniListId = primary.anilistId?.takeIf { it > 0 }
+                    ?: group.firstNotNullOfOrNull { it.anilistId?.takeIf { id -> id > 0 } }
+                    ?: resolveAniListId(primary.id)?.takeIf { it > 0 }
+                primary.copy(
+                    title = primary.title.ifBlank { group.firstOrNull { it.title.isNotBlank() }?.title ?: "Untitled" },
+                    thumbnailUrl = primary.thumbnailUrl ?: group.firstNotNullOfOrNull { it.thumbnailUrl },
+                    mediaType = primary.mediaType ?: group.firstNotNullOfOrNull { it.mediaType },
+                    status = manualOverride?.status ?: primary.status ?: group.firstNotNullOfOrNull { it.status },
+                    statusMode = manualOverride?.statusMode ?: primary.statusMode,
+                    isFavorite = group.any { it.isFavorite },
+                    anilistId = mergedAniListId
+                )
+            }
+        }
+    }
 }
 
 enum class PreferredAnimeVersion(val label: String) {
