@@ -24,14 +24,22 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +72,7 @@ import com.jeiziproductions.yipyip.otaku.ui.components.OtakuTextButton
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMotion
+import kotlinx.coroutines.launch
 
 enum class LibraryCategory(val title: String) {
     ALL_WATCHLIST("All Watchlist"),
@@ -728,7 +737,9 @@ fun LibraryCategoryScreen(
     onSelectCategory: (LibraryCategory) -> Unit = {},
     onOpenSaved: (SavedAnimeEntry) -> Unit,
     onOpenHistoryDetails: (WatchHistoryEntry) -> Unit,
-    onClearHistory: () -> Unit
+    onClearHistory: () -> Unit,
+    onRemoveHistoryEntry: (WatchHistoryEntry) -> Unit = {},
+    onRestoreHistoryEntry: (WatchHistoryEntry) -> Unit = {}
 ) {
     val activeWatchlistFilter = category.toWatchlistFilter()
     val savedItems = remember(category, state.savedAnime) {
@@ -743,11 +754,18 @@ fun LibraryCategoryScreen(
     }
     val historyItems = if (category == LibraryCategory.HISTORY) state.watchHistory else emptyList()
     val count = if (category == LibraryCategory.HISTORY) historyItems.size else savedItems.size
+    var openHistoryMenuKey by remember { mutableStateOf<String?>(null) }
+    var clearEpoch by remember { mutableIntStateOf(0) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
 
-    Column(
+    Box(
         modifier = Modifier
             .fillMaxSize()
             .background(OtakuColors.Background)
+    ) {
+    Column(
+        modifier = Modifier.fillMaxSize()
     ) {
         OtakuPageHeader(
             title = if (activeWatchlistFilter != null) "Watchlist" else category.title,
@@ -768,7 +786,12 @@ fun LibraryCategoryScreen(
                 category == LibraryCategory.HISTORY && historyItems.isNotEmpty() -> {
                     {
                         OtakuTextButton(
-                            onClick = onClearHistory,
+                            onClick = {
+                                clearEpoch += 1
+                                snackbarHostState.currentSnackbarData?.dismiss()
+                                openHistoryMenuKey = null
+                                onClearHistory()
+                            },
                             label = "Clear",
                             color = OtakuColors.TextSecondary
                         )
@@ -797,14 +820,62 @@ fun LibraryCategoryScreen(
             ) {
                 if (category == LibraryCategory.HISTORY) {
                     items(historyItems, key = { it.animeId }) { entry ->
-                        OtakuPosterCard(
-                            title = entry.animeTitle,
-                            posterUrl = entry.thumbnailUrl,
-                            subtitle = entry.episodeName,
-                            progressFraction = entry.progressFraction.takeIf { it > 0f },
-                            variant = OtakuPosterVariant.CATALOG_GRID,
-                            onClick = { onOpenHistoryDetails(entry) }
-                        )
+                        val menuExpanded = openHistoryMenuKey == entry.animeId
+                        Box {
+                            OtakuPosterCard(
+                                title = entry.animeTitle,
+                                posterUrl = entry.thumbnailUrl,
+                                subtitle = entry.episodeName,
+                                progressFraction = entry.progressFraction.takeIf { it > 0f },
+                                variant = OtakuPosterVariant.CATALOG_GRID,
+                                onClick = { onOpenHistoryDetails(entry) },
+                                onLongClick = { openHistoryMenuKey = entry.animeId },
+                                onLongClickLabel = "Remove from Watch History"
+                            )
+                            DropdownMenu(
+                                expanded = menuExpanded,
+                                onDismissRequest = { openHistoryMenuKey = null },
+                                containerColor = OtakuColors.SurfaceElevated,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(0.7.dp, OtakuColors.Border)
+                            ) {
+                                DropdownMenuItem(
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = OtakuIcons.Close,
+                                            contentDescription = null,
+                                            tint = OtakuColors.TextSecondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    text = {
+                                        Text(
+                                            text = "Remove from Watch History",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = OtakuColors.TextPrimary,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    },
+                                    onClick = {
+                                        val epochAtRemove = clearEpoch
+                                        openHistoryMenuKey = null
+                                        onRemoveHistoryEntry(entry)
+                                        snackbarScope.launch {
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            val res = snackbarHostState.showSnackbar(
+                                                message = "Removed from Watch History",
+                                                actionLabel = "Undo",
+                                                duration = SnackbarDuration.Short
+                                            )
+                                            if (res == SnackbarResult.ActionPerformed && clearEpoch == epochAtRemove) {
+                                                onRestoreHistoryEntry(entry)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
                 } else {
                     items(savedItems, key = { it.id }) { entry ->
@@ -826,5 +897,12 @@ fun LibraryCategoryScreen(
                 }
             }
         }
+    }
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space16)
+    )
     }
 }

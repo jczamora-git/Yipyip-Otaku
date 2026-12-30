@@ -73,4 +73,53 @@ class ContinueWatchingDismissalTest {
         assertTrue(ContinueWatchingLogic.filter(listOf(completed), emptyMap()).isEmpty())
         assertTrue(ContinueWatchingLogic.filter(emptyList(), emptyMap()).isEmpty())
     }
+
+    @Test
+    fun `resuming an older anime moves it to the front by updatedAtMs descending`() {
+        val blackClover = entry("bc", title = "Black Clover", updatedAtMs = 3_000L)
+        val overgeared = entry("og", title = "Overgeared", updatedAtMs = 2_000L)
+        val deathMarchResumed = entry("dm", title = "Death March", updatedAtMs = 4_000L)
+        val input = listOf(blackClover, overgeared, deathMarchResumed)
+
+        val ordered = ContinueWatchingLogic.filter(input, emptyMap())
+
+        assertEquals(listOf("dm", "bc", "og"), ordered.map { it.animeId })
+        // Input list must remain unmodified
+        assertEquals(listOf("bc", "og", "dm"), input.map { it.animeId })
+    }
+
+    @Test
+    fun `equal timestamps use deterministic order and legacy zero timestamps stay last`() {
+        val legacy = entry("legacy", updatedAtMs = 0L)
+        val tieB = entry("b", anilistId = 200, updatedAtMs = 5_000L)
+        val tieA = entry("a", anilistId = 100, updatedAtMs = 5_000L)
+
+        val ordered = ContinueWatchingLogic.filter(listOf(legacy, tieB, tieA), emptyMap())
+
+        assertEquals(listOf("a", "b", "legacy"), ordered.map { it.animeId })
+    }
+
+    @Test
+    fun `removeHistoryEntry removes only target canonical anime and undo restores exact order`() {
+        val a = entry("a1", anilistId = 100, updatedAtMs = 3_000L)
+        val b = entry("b1", anilistId = 200, updatedAtMs = 2_000L)
+        val c = entry("c1", anilistId = 300, updatedAtMs = 1_000L)
+        val original = listOf(a, b, c)
+
+        // Removing via alternate source with same AniList ID removes canonical entry
+        val targetFromOtherSource = entry("b_alt", sourceId = "cs:b", anilistId = 200, updatedAtMs = 2_000L)
+        val afterRemove = ContinueWatchingLogic.removeHistoryEntry(original, targetFromOtherSource)
+        assertEquals(listOf("a1", "c1"), afterRemove.map { it.animeId })
+        assertEquals(3, original.size) // Input list immutable
+
+        // Undo restores original entry in its exact descending timestamp slot with no duplicates
+        val restored = ContinueWatchingLogic.restoreHistoryEntry(afterRemove, b)
+        assertEquals(listOf("a1", "b1", "c1"), restored.map { it.animeId })
+
+        val restoredAgain = ContinueWatchingLogic.restoreHistoryEntry(restored, b)
+        assertEquals(3, restoredAgain.size)
+
+        // Empty list remains empty
+        assertTrue(ContinueWatchingLogic.removeHistoryEntry(emptyList(), a).isEmpty())
+    }
 }

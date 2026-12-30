@@ -300,7 +300,8 @@ fun OtakuCinematicSeekBar(
     onScrubStart: () -> Unit,
     onScrubChange: (Long) -> Unit,
     onScrubEnd: (Long) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    skipMarkers: List<com.jeiziproductions.yipyip.otaku.core.player.SeekBarSkipMarker> = emptyList()
 ) {
     var widthPx by remember { mutableFloatStateOf(1f) }
     var isDragging by remember { mutableStateOf(false) }
@@ -394,6 +395,27 @@ fun OtakuCinematicSeekBar(
                     size = Size(fullWidth * playedFraction, trackPx),
                     cornerRadius = CornerRadius(radius, radius)
                 )
+            }
+            // Monochrome AniSkip OP/ED segment markers aligned strictly to this track geometry
+            if (durationMs > 0L && skipMarkers.isNotEmpty()) {
+                val markerHeight = (trackPx * 1.45f).coerceAtLeast(trackPx + 1.5f)
+                val markerTop = centerY - markerHeight / 2f
+                val markerRadius = CornerRadius(markerHeight / 2f, markerHeight / 2f)
+                skipMarkers.forEach { marker ->
+                    val startX = (fullWidth * marker.startFraction).coerceIn(0f, fullWidth)
+                    val endX = (fullWidth * marker.endFraction).coerceIn(startX, fullWidth)
+                    val segWidth = (endX - startX).coerceAtLeast(3f)
+                    drawRoundRect(
+                        color = if (marker.isOpening) {
+                            Color.White.copy(alpha = 0.92f)
+                        } else {
+                            Color(0xFFCFCFD4).copy(alpha = 0.78f)
+                        },
+                        topLeft = Offset(startX, markerTop),
+                        size = Size(segWidth, markerHeight),
+                        cornerRadius = markerRadius
+                    )
+                }
             }
             if (enabled) {
                 val thumbX = (fullWidth * playedFraction).coerceIn(0f, fullWidth)

@@ -502,14 +502,14 @@ enum class GuidePlayerControl(
     val description: String
 ) {
     UP_NEXT(
-        title = "Up Next",
-        location = "Right edge of the player",
-        description = "Open the episode list and switch episodes without leaving fullscreen."
+        title = "Episode List",
+        location = "Right edge of the player (swappable with Lock)",
+        description = "Open the episode list to switch episodes manually without leaving fullscreen."
     ),
     SKIP_OP(
-        title = "Skip Opening",
-        location = "Bottom-right of the player",
-        description = "Skip ahead 95 seconds when the opening skip action is available."
+        title = "Skip Opening / Ending",
+        location = "Bottom-right by default (configurable)",
+        description = "Appears automatically during validated AniSkip OP/ED intervals even when controls are hidden."
     ),
     PLAYBACK_SETTINGS(
         title = "Playback Settings",
@@ -518,8 +518,8 @@ enum class GuidePlayerControl(
     ),
     LOCK(
         title = "Lock Controls",
-        location = "Top-right of the player",
-        description = "Lock touch gestures to prevent accidental taps during playback."
+        location = "Left side of the player (swappable with Episode List)",
+        description = "Tap Lock to disable gestures until you tap Unlock in the same spot. Swap sides under App Settings → Playback & Audio → Player Controls."
     )
 }
 
@@ -570,28 +570,12 @@ fun PlayerControlsMapCard(
                     modifier = Modifier.align(Alignment.TopStart)
                 )
 
-                // Top-right: Lock + Playback Settings (sliders icon)
+                // Top-right: Playback Settings (sliders icon)
                 Row(
                     modifier = Modifier.align(Alignment.TopEnd),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    MapControlChip(
-                        highlighted = selected == GuidePlayerControl.LOCK,
-                        reducedMotion = reducedMotion,
-                        contentDescription = "Highlight Lock Controls",
-                        onClick = {
-                            selected = GuidePlayerControl.LOCK
-                            onControlChanged(GuidePlayerControl.LOCK)
-                        }
-                    ) { tint ->
-                        Icon(
-                            imageVector = OtakuIcons.LockOpen,
-                            contentDescription = null,
-                            tint = tint,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
                     MapControlChip(
                         highlighted = selected == GuidePlayerControl.PLAYBACK_SETTINGS,
                         reducedMotion = reducedMotion,
@@ -603,6 +587,26 @@ fun PlayerControlsMapCard(
                     ) { tint ->
                         Icon(
                             imageVector = OtakuIcons.Settings,
+                            contentDescription = null,
+                            tint = tint,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+
+                // Left-center: shared Lock / Unlock control
+                Box(modifier = Modifier.align(Alignment.CenterStart)) {
+                    MapControlChip(
+                        highlighted = selected == GuidePlayerControl.LOCK,
+                        reducedMotion = reducedMotion,
+                        contentDescription = "Highlight Lock Controls",
+                        onClick = {
+                            selected = GuidePlayerControl.LOCK
+                            onControlChanged(GuidePlayerControl.LOCK)
+                        }
+                    ) { tint ->
+                        Icon(
+                            imageVector = OtakuIcons.LockOpen,
                             contentDescription = null,
                             tint = tint,
                             modifier = Modifier.size(16.dp)

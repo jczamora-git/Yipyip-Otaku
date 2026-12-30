@@ -133,6 +133,9 @@ fun OtakuPlaybackSettingsOverlay(
     selectedSubtitleUrl: String?,
     currentSpeed: Float,
     currentSubtitleOffsetMs: Long = 0L,
+    aniSkipResult: com.jeiziproductions.yipyip.otaku.core.player.AniSkipResult? = null,
+    onRetryAniSkip: (() -> Unit)? = null,
+    upNextDiagnostics: com.jeiziproductions.yipyip.otaku.core.player.UpNextDiagnostics? = null,
     onApply: (
         newStream: StreamCandidate?,
         newAudioId: String?,
@@ -214,6 +217,19 @@ fun OtakuPlaybackSettingsOverlay(
 
                     Spacer(Modifier.height(8.dp))
                     HorizontalDivider(color = OtakuColors.Border.copy(alpha = 0.6f), thickness = 0.6.dp)
+                    aniSkipResult?.let { result ->
+                        AniSkipDiagnosticsBanner(
+                            result = result,
+                            onRetry = onRetryAniSkip,
+                            modifier = Modifier.padding(top = 8.dp)
+                        )
+                    }
+                    upNextDiagnostics?.let { diag ->
+                        UpNextDiagnosticsBanner(
+                            diagnostics = diag,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
 
                     BoxWithConstraints(
                         modifier = Modifier
@@ -312,6 +328,25 @@ fun OtakuPlaybackSettingsOverlay(
                         color = OtakuColors.TextPrimary,
                         modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                     )
+                    aniSkipResult?.let { result ->
+                        AniSkipDiagnosticsBanner(
+                            result = result,
+                            onRetry = onRetryAniSkip,
+                            modifier = Modifier.padding(
+                                horizontal = OtakuMetrics.ScreenHorizontal,
+                                vertical = 6.dp
+                            )
+                        )
+                    }
+                    upNextDiagnostics?.let { diag ->
+                        UpNextDiagnosticsBanner(
+                            diagnostics = diag,
+                            modifier = Modifier.padding(
+                                horizontal = OtakuMetrics.ScreenHorizontal,
+                                vertical = 2.dp
+                            )
+                        )
+                    }
                     Spacer(Modifier.height(10.dp))
                     CompactTabPillRow(
                         activeTab = activeTab,
@@ -1628,4 +1663,187 @@ private fun formatSubtitleLang(raw: String): String {
     return parsed?.takeIf { it.isNotBlank() && !it.equals(trimmed, ignoreCase = true) }
         ?.replaceFirstChar { it.uppercase() }
         ?: trimmed
+}
+
+@Composable
+private fun AniSkipDiagnosticsBanner(
+    result: com.jeiziproductions.yipyip.otaku.core.player.AniSkipResult,
+    onRetry: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    val statusText = result.status.label
+    val isMatched = result.status == com.jeiziproductions.yipyip.otaku.core.player.AniSkipStatus.MATCHED
+    Surface(
+        color = OtakuColors.SurfaceElevated,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.6.dp, OtakuColors.Border),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "ANISKIP STATUS",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OtakuColors.TextSecondary
+                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.Medium,
+                        color = if (isMatched) OtakuColors.TextPrimary else OtakuColors.TextMuted
+                    )
+                    if (onRetry != null && !isMatched && result.status != com.jeiziproductions.yipyip.otaku.core.player.AniSkipStatus.FETCHING) {
+                        Text(
+                            text = "Retry",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = OtakuColors.TextPrimary,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .clickable(onClick = onRetry)
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+            if (isMatched) {
+                val parts = buildList {
+                    result.opening?.let {
+                        add("OP ${com.jeiziproductions.yipyip.otaku.core.player.UpNextPromptLogic.formatSecondsRange(it)}")
+                    }
+                    result.ending?.let {
+                        add("ED ${com.jeiziproductions.yipyip.otaku.core.player.UpNextPromptLogic.formatSecondsRange(it)}")
+                    }
+                }
+                if (parts.isNotEmpty()) {
+                    Text(
+                        text = parts.joinToString("  ·  "),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OtakuColors.TextPrimary
+                    )
+                }
+            }
+            if (expanded) {
+                val metaParts = buildList {
+                    result.malId?.let { add("MAL $it") }
+                    result.episodeNumber?.let { epNum ->
+                        add(if (result.episodeNumberInferred) "Ep $epNum (inferred)" else "Ep $epNum (explicit)")
+                    }
+                    result.durationSec?.let { add("Dur ${it.toInt()}s") }
+                    result.primaryHttpStatus?.let { add("Primary HTTP $it (${result.primaryReturnedCount})") }
+                    result.diagnosticHttpStatus?.let { add("Probe HTTP $it (${result.diagnosticReturnedCount})") }
+                    if (result.returnedCount > 0 || result.acceptedCount > 0) {
+                        add("Accepted ${result.acceptedCount}/${result.returnedCount}")
+                    }
+                    add(if (result.fromCache) "Cache" else "Fresh")
+                    add(if (isMatched) "Origin: AniSkip" else "Origin: Manual fallback")
+                    result.detail?.takeIf { it.isNotBlank() }?.let { add(it) }
+                }
+                Text(
+                    text = metaParts.joinToString("  ·  "),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OtakuColors.TextMuted
+                )
+                if (result.candidates.isNotEmpty()) {
+                    HorizontalDivider(
+                        color = OtakuColors.Border.copy(alpha = 0.5f),
+                        thickness = 0.5.dp,
+                        modifier = Modifier.padding(vertical = 2.dp)
+                    )
+                    Text(
+                        text = "ANISKIP CANDIDATES",
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OtakuColors.TextSecondary
+                    )
+                    result.candidates.forEachIndexed { idx, c ->
+                        val range = "${com.jeiziproductions.yipyip.otaku.core.player.UpNextPromptLogic.formatClockMs((c.startTimeSec * 1000.0).toLong())} - ${com.jeiziproductions.yipyip.otaku.core.player.UpNextPromptLogic.formatClockMs((c.endTimeSec * 1000.0).toLong())}"
+                        val sign = if (c.diffSec >= 0) "+" else ""
+                        val diffStr = "$sign${c.diffSec.toInt()}s (${String.format(Locale.US, "%.1f", c.diffPercent)}%)"
+                        val statusLine = if (c.accepted) "Accepted" else "Rejected — ${c.reason ?: "Mismatch"}"
+                        Text(
+                            text = "${idx + 1}. ${c.skipType.uppercase(Locale.US)} · $range · rec ${c.recordedLengthSec.toInt()}s (diff $diffStr) · $statusLine",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (c.accepted) OtakuColors.TextPrimary else OtakuColors.TextMuted
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UpNextDiagnosticsBanner(
+    diagnostics: com.jeiziproductions.yipyip.otaku.core.player.UpNextDiagnostics,
+    modifier: Modifier = Modifier
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Surface(
+        color = OtakuColors.SurfaceElevated,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.6.dp, OtakuColors.Border),
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { expanded = !expanded }
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = "UP NEXT STATUS",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OtakuColors.TextSecondary
+                )
+                Text(
+                    text = diagnostics.statusLabel,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                    color = if (diagnostics.eligible) OtakuColors.TextPrimary else OtakuColors.TextMuted
+                )
+            }
+            diagnostics.reason?.let {
+                Text(
+                    text = it,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OtakuColors.TextMuted
+                )
+            }
+            if (expanded) {
+                val lines = buildList {
+                    add("Trigger: ${diagnostics.triggerSourceLabel} · Show at ${diagnostics.showAtLabel}")
+                    add("Position: ${diagnostics.positionLabel} / ${diagnostics.durationLabel}")
+                    add("Next: ${diagnostics.nextEpisodeLabel ?: "None in selected source"}")
+                    add("Threshold reached: ${if (diagnostics.thresholdReached) "Yes" else "No"} · Dismissed: ${if (diagnostics.dismissed) "Yes" else "No"}")
+                }
+                Text(
+                    text = lines.joinToString("\n"),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OtakuColors.TextMuted
+                )
+            }
+        }
+    }
 }

@@ -621,7 +621,9 @@ fun OtakuAppRoot(
             onOpenHistoryDetails = { entry ->
                 vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
             },
-            onClearHistory = vm::clearWatchHistory
+            onClearHistory = vm::clearWatchHistory,
+            onRemoveHistoryEntry = vm::removeWatchHistoryEntry,
+            onRestoreHistoryEntry = vm::restoreWatchHistoryEntry
         )
         return
     }

@@ -33,7 +33,7 @@ enum class PlayerGestureDemo(
     LOCK(
         label = "Lock",
         caption = "Prevent accidental touches",
-        detail = "Tap the lock icon in the top bar to disable gestures until unlocked."
+        detail = "Tap the lock icon on the left side of the player to disable gestures until you tap unlock in the same spot."
     )
 }
 
@@ -42,6 +42,7 @@ enum class TroubleshootingCategory(val title: String) {
     PLAYBACK_SUBTITLES("PLAYBACK & SUBTITLES"),
     DOWNLOADS_OFFLINE("DOWNLOADS & OFFLINE"),
     LIBRARY_DISCOVERY("LIBRARY & DISCOVERY"),
+    SHARING("SHARING & EXPORT"),
     UPDATES_NOTIFICATIONS("UPDATES & NOTIFICATIONS")
 }
 
@@ -50,7 +51,8 @@ enum class TroubleshootingFilter(val label: String) {
     EXTENSIONS("Extensions"),
     PLAYBACK("Playback"),
     DOWNLOADS("Downloads"),
-    LIBRARY("Library");
+    LIBRARY("Library"),
+    SHARING("Sharing");
 
     fun matches(category: TroubleshootingCategory): Boolean = when (this) {
         ALL -> true
@@ -59,6 +61,7 @@ enum class TroubleshootingFilter(val label: String) {
         DOWNLOADS -> category == TroubleshootingCategory.DOWNLOADS_OFFLINE
         LIBRARY -> category == TroubleshootingCategory.LIBRARY_DISCOVERY ||
             category == TroubleshootingCategory.UPDATES_NOTIFICATIONS
+        SHARING -> category == TroubleshootingCategory.SHARING
     }
 }
 
@@ -87,7 +90,8 @@ enum class TroubleshootingIcon {
     LIBRARY,
     SETTINGS,
     BELL,
-    UPDATE
+    UPDATE,
+    SHARE
 }
 
 data class TroubleshootingItem(
@@ -504,6 +508,117 @@ object HelpCenterCatalog {
             whyThisHappens = "Android 13+ requires explicit notification permission, and watchlist reminders are rate-limited (at most once per week by default).",
             actionLabel = "Open App Settings",
             action = TroubleshootingAction.OPEN_SETTINGS
+        ),
+        TroubleshootingItem(
+            id = "share_save_failed",
+            category = TroubleshootingCategory.SHARING,
+            icon = TroubleshootingIcon.SHARE,
+            title = "Image not saved to Gallery",
+            summary = "Saved Share Card PNG does not appear in photos",
+            explanation = "Export failed, storage is low, or your Gallery app has not indexed the new PNG yet.",
+            steps = listOf(
+                "Check available storage space on your device.",
+                "Retry tapping Save Image from the preview.",
+                "Check Pictures/Yipyip Otaku or your device file manager.",
+                "Restart your Gallery app if the image is not shown immediately."
+            ),
+            structuredSteps = listOf(
+                TroubleshootingStep("Check storage", "Make sure your device has enough free space to save a high-resolution PNG."),
+                TroubleshootingStep("Retry Save Image", "Reopen the Share Card preview and tap Save Image again."),
+                TroubleshootingStep("Check saved folder", "Look in Pictures/Yipyip Otaku (or the folder you chose on Android 8–9)."),
+                TroubleshootingStep("Refresh Gallery", "Restart your Gallery app if newly exported images take a moment to index.")
+            ),
+            whyThisHappens = "Low storage, interrupted export, or delayed media indexing can prevent a newly saved PNG from showing up right away.",
+            actionLabel = "Open Library",
+            action = TroubleshootingAction.OPEN_LIBRARY
+        ),
+        TroubleshootingItem(
+            id = "share_sheet_failed",
+            category = TroubleshootingCategory.SHARING,
+            icon = TroubleshootingIcon.SHARE,
+            title = "Unable to share an anime card",
+            summary = "Android Sharesheet fails or target app rejects image",
+            explanation = "The export may not have finished, or the chosen receiving app may not accept PNG image sharing.",
+            steps = listOf(
+                "Wait until the preview finishes rendering.",
+                "Tap Share again to reopen the Android Sharesheet.",
+                "Choose a compatible app that supports PNG images.",
+                "Try Save Image and attach the PNG from Gallery instead."
+            ),
+            structuredSteps = listOf(
+                TroubleshootingStep("Wait for preview", "Make sure the Share Card preview has finished generating before tapping Share."),
+                TroubleshootingStep("Retry Share", "Tap Share again to reopen the Android Sharesheet."),
+                TroubleshootingStep("Pick a compatible app", "Select a receiving app that accepts PNG image attachments."),
+                TroubleshootingStep("Use Save Image fallback", "Save the PNG locally and share it directly from your Gallery app.")
+            ),
+            whyThisHappens = "The Android Sharesheet controls available destinations and how each receiving app handles shared PNG files.",
+            actionLabel = "Open Library",
+            action = TroubleshootingAction.OPEN_LIBRARY
+        ),
+        TroubleshootingItem(
+            id = "share_poster_missing",
+            category = TroubleshootingCategory.SHARING,
+            icon = TroubleshootingIcon.SHARE,
+            title = "Anime poster is missing",
+            summary = "Share Card shows initials instead of artwork",
+            explanation = "The poster artwork may be uncached, unavailable, or failed to download while rendering the card.",
+            steps = listOf(
+                "Open Anime Details to confirm the poster loads.",
+                "Check your internet connection if artwork is not cached.",
+                "Close and reopen the Share Card preview to retry."
+            ),
+            structuredSteps = listOf(
+                TroubleshootingStep("Check Anime Details", "Confirm the anime displays a valid poster image."),
+                TroubleshootingStep("Check connectivity", "Reconnect to the internet if the poster needs to be fetched."),
+                TroubleshootingStep("Reopen preview", "Dismiss and reopen the Share Card sheet to retry loading artwork.")
+            ),
+            whyThisHappens = "When a poster request fails or returns no image, Yipyip falls back to a clean initials placeholder so export still works.",
+            actionLabel = "Open Search",
+            action = TroubleshootingAction.OPEN_SEARCH
+        ),
+        TroubleshootingItem(
+            id = "share_layout_issue",
+            category = TroubleshootingCategory.SHARING,
+            icon = TroubleshootingIcon.SHARE,
+            title = "Share Card text or layout looks incorrect",
+            summary = "Long note or template feels crowded",
+            explanation = "Certain titles or longer custom notes fit better in another template or aspect ratio.",
+            steps = listOf(
+                "Switch to another card template.",
+                "Try toggling between Story (9:16) and Post (4:5).",
+                "Shorten your optional recommendation text or heading.",
+                "Reopen the preview to confirm the final layout."
+            ),
+            structuredSteps = listOf(
+                TroubleshootingStep("Switch template", "Try Spotlight, Editorial, or Minimal (or the shelf layout templates)."),
+                TroubleshootingStep("Switch format", "Toggle between Story (9:16) and Post (4:5) for better balance."),
+                TroubleshootingStep("Shorten custom text", "Trim optional notes (max 120 chars) or shelf headings."),
+                TroubleshootingStep("Refresh preview", "Close and reopen the sheet if the preview appears stale.")
+            ),
+            whyThisHappens = "Each template reserves different space for full-color posters and typography.",
+            actionLabel = "Open Library",
+            action = TroubleshootingAction.OPEN_LIBRARY
+        ),
+        TroubleshootingItem(
+            id = "share_shelf_missing",
+            category = TroubleshootingCategory.SHARING,
+            icon = TroubleshootingIcon.SHARE,
+            title = "Cannot find an anime in My Anime Shelf",
+            summary = "Expected title is missing from the picker",
+            explanation = "Available titles depend on the currently selected source (Favorites, Watchlist, or Custom Collection).",
+            steps = listOf(
+                "Check which source tab is selected inside My Anime Shelf.",
+                "Confirm the anime is saved in Favorites, Watchlist, or that collection.",
+                "Reopen My Anime Shelf after updating your Library."
+            ),
+            structuredSteps = listOf(
+                TroubleshootingStep("Check selected source", "Switch between Favorites, Watchlist, and Collection tabs inside the sheet."),
+                TroubleshootingStep("Verify membership", "Confirm the anime actually belongs to that source in Library."),
+                TroubleshootingStep("Reopen the picker", "Close and reopen My Anime Shelf to refresh the selectable list.")
+            ),
+            whyThisHappens = "My Anime Shelf only reads from the selected source and never modifies your Favorites, Watchlist, or Collections.",
+            actionLabel = "Open Library",
+            action = TroubleshootingAction.OPEN_LIBRARY
         )
     )
 
@@ -543,6 +658,30 @@ object HelpCenterCatalog {
             title = "Managing Watchlist & Collections",
             answer = "On Anime Details, tap the Library icon to set a Watchlist status (including Auto mode), bookmark Favorites, or add the anime to multiple Custom Collections independently.",
             keywords = listOf("watchlist", "collection", "favorite", "bookmark", "library", "auto")
+        ),
+        QuickHelpItem(
+            id = "recommend_anime",
+            title = "How to recommend an anime",
+            answer = "Open an anime's Details page and tap the Share icon beside Pin at the top-right. Pick a template (Spotlight, Editorial, or Minimal), choose Story (9:16) or Post (4:5), add an optional note, then tap Save Image or Share.",
+            keywords = listOf("share", "sharing", "share card", "share cards", "recommend", "recommend anime", "anime recommendation", "story", "post", "png", "export", "gallery", "save image")
+        ),
+        QuickHelpItem(
+            id = "share_collection",
+            title = "How to share your anime collection",
+            answer = "Tap the Share icon in the Library header (or inside a non-empty Custom Collection). Choose Favorites, Watchlist, or Collection, select up to 6 anime, pick a template and Story/Post format, then Save Image or Share. Creating a card never modifies your Library.",
+            keywords = listOf("share", "sharing", "share card", "share cards", "anime shelf", "my anime shelf", "favorites", "watchlist", "collection", "story", "post", "png", "export", "gallery", "save image")
+        ),
+        QuickHelpItem(
+            id = "aniskip_up_next",
+            title = "Skip Opening/Ending & Up Next",
+            answer = "When AniSkip matches an episode, Skip Opening / Skip Ending buttons appear automatically during the interval even with controls hidden. Up Next appears separately near the end when a real next episode exists. Configure button corners and Swap Side Buttons under App Settings → Playback & Audio → Player Controls.",
+            keywords = listOf("aniskip", "skip", "opening", "ending", "op", "ed", "up next", "episode list", "swap", "lock", "position")
+        ),
+        QuickHelpItem(
+            id = "watch_history_remove",
+            title = "Removing items from Watch History",
+            answer = "Long-press an anime in Watch History to remove it. Use Undo to restore an accidentally removed entry. Removing an item keeps your Watchlist, Favorites, Pinned Anime, Collections, and Downloads intact.",
+            keywords = listOf("history", "watch history", "remove", "delete", "undo", "clear", "long press")
         )
     )
 

@@ -21,6 +21,7 @@ data class AniListSeasonInfo(
 
 data class AniListMedia(
     val id: Int,
+    val idMal: Int? = null,
     val titleRomaji: String,
     val titleEnglish: String? = null,
     val titleNative: String? = null,

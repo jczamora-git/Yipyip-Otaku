@@ -28,7 +28,7 @@ Developed by **Jeizi Productions**.
 
 | Track | Version | Status |
 | --- | --- | --- |
-| **Latest Stable Release** | **v1.3.0** — *Smart Streaming, Personalization & Sharing Update* | [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) |
+| **Latest Stable Release** | **v1.3.1** — *Player Reliability & Experience Patch* | [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) |
 
 > **Note:** Official APKs and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases). See [CHANGELOG.md](CHANGELOG.md) for the complete version history.
 
@@ -149,7 +149,9 @@ Accessible via **Yipyip → Data → Watchlist Reminders**:
 - **Server & quality selection:** grouped streams, audio tracks, and playback speed controls.
 - **Subtitle appearance customization:** live preview, vertical position override, font scale, bold/italic, font families, colors, background opacity, and edge styles—shared between Settings and the Player.
 - **Subtitle synchronization:** per-episode/language timing offsets (`-1s`, `-0.25s`, `+0.25s`, `+1s`, Reset).
-- **Skip Opening** and **Up Next / Autoplay Next Episode** controls with canonical watched and in-progress indicators, immediate switching feedback, loading states while resolving streams, and retry on load failure.
+- **Skip Opening / Ending & AniSkip Diagnostics:** Contextual `Skip Opening` / `Skip Ending` buttons and proportional monochrome OP/ED seekbar markers backed by AniSkip v2 (`op`, `mixed-op`, `ed`, `mixed-ed`), with expandable **`ANISKIP STATUS`** diagnostics and a clearly separated **`Skip 95s (Manual)`** fallback. Availability depends on crowdsourced coverage and matching video edits.
+- **ED-Aware Up Next & Configurable Player Controls:** Separate floating **`Up Next`** card near episode end (using validated ED timing or an independent `max(93%, duration - 90s)` fallback), unified left-center **`Lock / Unlock`**, **`Episode List`** drawer button, and configurable **`Skip Button Position`**, **`Up Next Position`**, and **`Swap Side Buttons`** in App Settings.
+- **Watch History & Continue Watching:** Deterministic last-watched recency sorting in Continue Watching, plus long-press **`Remove from Watch History`** with persistent deletion and **Undo**.
 
 > *Screen casting / TV casting is not currently implemented.*
 

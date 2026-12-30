@@ -4,6 +4,33 @@ All notable changes to **Yipyip Otaku** (`com.jeiziproductions.yipyip.otaku`) ar
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`vMAJOR.MINOR.PATCH`).
 
+## [1.3.1] - 2026-12-30
+
+**Player Reliability & Experience Patch**
+
+### Added
+- **Contextual AniSkip OP/ED Support & Timeline Markers:** Integrated AniSkip v2 (`op`, `mixed-op`, `ed`, `mixed-ed`) with proportional monochrome OP/ED markers directly on the Media3 seekbar, controls-independent **`Skip Opening`** / **`Skip Ending`** buttons, and expandable **`ANISKIP STATUS`** diagnostics (with `MAL ID`, episode number, duration, separate primary vs. `episodeLength=0` probe HTTP status/counts, raw candidate diffs & rejection reasons, and manual **`Retry`**).
+- **ED-Aware Floating `Up Next` Card:** Separate contextual card appearing near the end of an episode using validated AniSkip ED timestamps or the independent `max(93% of duration, duration - 90s)` fallback, with manual **`Play Next`**, session-specific dismiss, and expandable **`UP NEXT STATUS`** diagnostics in Playback Settings.
+- **Configurable Player Controls:** Added **`Skip Button Position`**, **`Up Next Position`** (`Bottom Right`, `Bottom Left`, `Top Right`, `Top Left`), and **`Swap Side Buttons`** under **App Settings → Playback & Audio → Player Controls**, with collision-free vertical stacking when Skip and Up Next share a corner.
+- **Watch History Long-Press Removal:** Long-press any anime card on the Watch History page to permanently remove that canonical anime with an **Undo** Snackbar (guarded against `Clear All`), keeping Watchlist, Favorites, Pinned Anime, Collections, playback progress, and Downloads intact.
+- **Share Cards Help & Guides:** Added a dedicated **Share Cards** guide (`Recommend This Anime`, `My Anime Shelf`, `Story vs Post`, `Save or Share?`), two sharing Quick Help entries, a **Sharing** troubleshooting category (5 issues), Watch History removal help, and AniSkip / Up Next Quick Help.
+
+### Improved
+- **Player Lock & Episode List Clarity:** Unified `Lock` and `Unlock` onto the exact same side-center position (default left-center), renamed the opposite side drawer button to **`Episode List`** (preserving its existing icon and behavior), and updated the interactive Player Controls guide to match.
+- **Continue Watching Recency Sorting:** Deterministically sorted Continue Watching (and Watch History load) by most recent actual playback timestamp (`updatedAtMs` descending) so resuming an older anime reliably moves it to the front and persists across restarts.
+- **AniList MAL ID Availability:** Added `idMal` to `AniListMedia` and `fetchMediaDetails`, targeted one-time cache refresh for pre-`idMal` cached entries (preserving legitimate `null` entries), and a lightweight `resolveMalIdFromAniList` fallback.
+- **Episode Number Mapping & Duration Lifecycle:** Added conservative explicit episode-number parsing for unambiguous provider titles (flagging inferred vs. explicit in diagnostics) and switched the AniSkip lookup key to a 5-second duration bucket so settling HLS durations re-query without request spam.
+
+### Fixed
+- **Fixed AniSkip v2 `episodeLength` parsing:** Read `episodeLength` from `results[i].episodeLength` (instead of `results[i].interval.episodeLength`), resolving the issue where valid API responses with `found: true` dropped all intervals and reported `0/0`.
+- **Fixed missing `Up Next` duration fallback:** Replaced a stale `LaunchedEffect(exoPlayer)` closure with a reactive `LaunchedEffect` so the `max(93%, duration - 90s)` fallback triggers reliably even when AniSkip is loading, missing, or offline.
+- **Fixed missing `title` parameters on `AboutGroupCard`** in the new Share Cards Help & Guides screen.
+- **Fixed manual skip labeling:** Renamed the fixed-duration fallback to **`Skip 95s (Manual)`** so it is never confused with an AniSkip match or drawn as fake OP/ED markers.
+
+### Known Limitations
+- **AniSkip coverage varies:** Timestamp availability and edit compatibility depend on crowdsourced AniSkip entries and provider video duration; season-specific MAL offsets and split-cour absolute numbering are not auto-remapped. Full on-device verification of OP/ED matching across all providers remains ongoing.
+- **Offline Downloads remain Experimental / Beta:** Compatibility and reliability continue to vary by streaming source and media format.
+
 ## [1.3.0] - 2026-12-30
 
 **Smart Streaming, Personalization & Sharing Update**

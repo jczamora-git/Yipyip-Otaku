@@ -59,4 +59,30 @@ class HelpCenterLogicTest {
         assertTrue(subHits.any { it.id == "offline_subtitles_missing" })
         assertTrue(HelpCenterCatalog.filterTroubleshooting("xyznonexistent").isEmpty())
     }
+
+    @Test
+    fun `sharing troubleshooting category and quick help entries are searchable without duplicate ids`() {
+        val quickIds = HelpCenterCatalog.QUICK_HELP_ITEMS.map { it.id }
+        assertEquals(quickIds.size, quickIds.toSet().size)
+        val troubleIds = HelpCenterCatalog.TROUBLESHOOTING_ITEMS.map { it.id }
+        assertEquals(troubleIds.size, troubleIds.toSet().size)
+
+        val sharingOnly = HelpCenterCatalog.filterTroubleshooting(
+            "",
+            com.jeiziproductions.yipyip.otaku.core.settings.TroubleshootingFilter.SHARING
+        )
+        assertEquals(5, sharingOnly.size)
+        assertTrue(sharingOnly.all { it.category == TroubleshootingCategory.SHARING })
+
+        val allItems = HelpCenterCatalog.filterTroubleshooting(
+            "",
+            com.jeiziproductions.yipyip.otaku.core.settings.TroubleshootingFilter.ALL
+        )
+        assertTrue(allItems.containsAll(sharingOnly))
+
+        assertTrue(HelpCenterCatalog.filterQuickHelp("share card").any { it.id == "recommend_anime" })
+        assertTrue(HelpCenterCatalog.filterQuickHelp("anime shelf").any { it.id == "share_collection" })
+        assertTrue(HelpCenterCatalog.filterQuickHelp("png").any { it.id == "recommend_anime" })
+        assertTrue(HelpCenterCatalog.filterQuickHelp("gallery").any { it.id == "share_collection" })
+    }
 }

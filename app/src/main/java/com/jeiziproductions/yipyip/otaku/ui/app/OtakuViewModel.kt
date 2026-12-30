@@ -2664,6 +2664,14 @@ class OtakuViewModel(
         libraryStore.clearHistory()
     }
 
+    fun removeWatchHistoryEntry(entry: WatchHistoryEntry) {
+        libraryStore.removeWatchHistoryEntry(entry)
+    }
+
+    fun restoreWatchHistoryEntry(entry: WatchHistoryEntry) {
+        libraryStore.restoreWatchHistoryEntry(entry)
+    }
+
     fun dismissFromContinueWatching(entry: WatchHistoryEntry) {
         libraryStore.dismissFromContinueWatching(entry)
     }

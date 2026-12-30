@@ -469,6 +469,7 @@ class AniListClient(
             query (${'$'}id: Int) {
               Media(id: ${'$'}id, type: ANIME) {
                 id
+                idMal
                 title { romaji english native }
                 synonyms
                 description(asHtml: false)
@@ -535,15 +536,27 @@ class AniListClient(
         """.trimIndent()
 
         val key = "details:$mediaId"
-        return when (val res = executeQuery(query, vars, TTL_DETAILS_MS, key, "details", forceRefresh)) {
+        val initial = executeQuery(query, vars, TTL_DETAILS_MS, key, "details", forceRefresh)
+        val finalRes = if (!forceRefresh && initial is AniListResult.Success) {
+            val cachedMedia = initial.data.optJSONObject("data")?.optJSONObject("Media")
+            // Refresh pre-idMal cached entries once; preserve entries where "idMal" is explicitly null.
+            if (cachedMedia != null && !cachedMedia.has("idMal")) {
+                executeQuery(query, vars, TTL_DETAILS_MS, key, "details", forceRefresh = true)
+            } else {
+                initial
+            }
+        } else {
+            initial
+        }
+        return when (finalRes) {
             is AniListResult.Success -> {
-                val obj = res.data.optJSONObject("data")?.optJSONObject("Media")
+                val obj = finalRes.data.optJSONObject("data")?.optJSONObject("Media")
                     ?: return AniListResult.Failure("Anime metadata not found on AniList")
                 val media = parseMedia(obj, includeDetails = true)
                     ?: return AniListResult.Failure("Failed to parse AniList media response")
                 AniListResult.Success(media)
             }
-            is AniListResult.Failure -> res
+            is AniListResult.Failure -> finalRes
         }
     }
 
@@ -810,6 +823,7 @@ class AniListClient(
 
         return AniListMedia(
             id = id,
+            idMal = if (obj.has("idMal") && !obj.isNull("idMal")) obj.optInt("idMal").takeIf { it > 0 } else null,
             titleRomaji = romaji,
             titleEnglish = english,
             titleNative = native,

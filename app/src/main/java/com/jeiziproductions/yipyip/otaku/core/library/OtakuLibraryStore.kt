@@ -198,7 +198,10 @@ data class PlayerPreferences(
     val preferredAnimeVersion: PreferredAnimeVersion = PreferredAnimeVersion.SUBBED,
     val preferredStreamingSourceId: String = com.jeiziproductions.yipyip.otaku.core.matching.SourcePriorityLogic.AUTO_SOURCE_ID,
     val preferredSubtitleLanguage: String = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE,
-    val volumeBoostEnabled: Boolean = true
+    val volumeBoostEnabled: Boolean = true,
+    val skipButtonPosition: com.jeiziproductions.yipyip.otaku.core.player.PlayerOverlayCorner = com.jeiziproductions.yipyip.otaku.core.player.PlayerOverlayCorner.BOTTOM_RIGHT,
+    val upNextPosition: com.jeiziproductions.yipyip.otaku.core.player.PlayerOverlayCorner = com.jeiziproductions.yipyip.otaku.core.player.PlayerOverlayCorner.BOTTOM_RIGHT,
+    val swapSideButtons: Boolean = false
 )
 
 data class AnimePlaybackPreferences(
@@ -232,11 +235,16 @@ object ContinueWatchingLogic {
         dismissedAtMsByKey: Map<String, Long>
     ): List<WatchHistoryEntry> {
         if (history.isEmpty()) return emptyList()
-        return history.filter { entry ->
-            if (entry.isCompleted) return@filter false
-            val dismissedAt = dismissedAtMsByKey[canonicalKey(entry)] ?: return@filter true
-            entry.updatedAtMs > dismissedAt
-        }
+        return history
+            .filter { entry ->
+                if (entry.isCompleted) return@filter false
+                val dismissedAt = dismissedAtMsByKey[canonicalKey(entry)] ?: return@filter true
+                entry.updatedAtMs > dismissedAt
+            }
+            .sortedWith(
+                compareByDescending<WatchHistoryEntry> { it.updatedAtMs }
+                    .thenBy { canonicalKey(it) }
+            )
     }
 
     fun dismiss(
@@ -257,6 +265,31 @@ object ContinueWatchingLogic {
         if (canonicalAnimeKey !in existing) return existing
         return existing - canonicalAnimeKey
     }
+
+    fun removeHistoryEntry(
+        history: List<WatchHistoryEntry>,
+        target: WatchHistoryEntry,
+        resolveAniListId: (String) -> Int? = { null }
+    ): List<WatchHistoryEntry> {
+        if (history.isEmpty()) return emptyList()
+        val targetAniListId = target.anilistId?.takeIf { it > 0 } ?: resolveAniListId(target.animeId)?.takeIf { it > 0 }
+        val targetKey = EpisodeCompletionLogic.canonicalAnimeKey(targetAniListId, target.sourceId, target.animeId)
+        return history.filterNot { entry ->
+            val aid = entry.anilistId?.takeIf { it > 0 } ?: resolveAniListId(entry.animeId)?.takeIf { it > 0 }
+            EpisodeCompletionLogic.canonicalAnimeKey(aid, entry.sourceId, entry.animeId) == targetKey
+        }
+    }
+
+    fun restoreHistoryEntry(
+        history: List<WatchHistoryEntry>,
+        entry: WatchHistoryEntry,
+        resolveAniListId: (String) -> Int? = { null }
+    ): List<WatchHistoryEntry> = EpisodeCompletionLogic
+        .deduplicateWatchHistory(listOf(entry) + history, resolveAniListId)
+        .sortedWith(
+            compareByDescending<WatchHistoryEntry> { it.updatedAtMs }
+                .thenBy { canonicalKey(it) }
+        )
 }
 
 /**
@@ -1042,6 +1075,28 @@ class OtakuLibraryStore(context: Context) {
         }
     }
 
+    fun removeWatchHistoryEntry(entry: WatchHistoryEntry) {
+        val updated = ContinueWatchingLogic.removeHistoryEntry(
+            history = _watchHistory.value,
+            target = entry,
+            resolveAniListId = ::resolveCanonicalAniListId
+        )
+        if (updated.size != _watchHistory.value.size) {
+            _watchHistory.value = updated
+            persistWatchHistory(updated)
+        }
+    }
+
+    fun restoreWatchHistoryEntry(entry: WatchHistoryEntry) {
+        val updated = ContinueWatchingLogic.restoreHistoryEntry(
+            history = _watchHistory.value,
+            entry = entry,
+            resolveAniListId = ::resolveCanonicalAniListId
+        ).take(MAX_HISTORY)
+        _watchHistory.value = updated
+        persistWatchHistory(updated)
+    }
+
     fun togglePinnedAnime(entry: PinnedAnimeEntry) {
         val next = PinnedAnimeLogic.toggle(_pinnedAnime.value, entry)
         _pinnedAnime.value = next
@@ -1298,6 +1353,9 @@ class OtakuLibraryStore(context: Context) {
                 com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE
             })
             put("volumeBoostEnabled", updated.volumeBoostEnabled)
+            put("skipButtonPosition", updated.skipButtonPosition.name)
+            put("upNextPosition", updated.upNextPosition.name)
+            put("swapSideButtons", updated.swapSideButtons)
         }
         prefs.edit().putString(KEY_PLAYER_PREFS, obj.toString()).apply()
     }
@@ -1405,7 +1463,10 @@ class OtakuLibraryStore(context: Context) {
                         )
                     )
                 }
-            }
+            }.sortedWith(
+                compareByDescending<WatchHistoryEntry> { it.updatedAtMs }
+                    .thenBy { ContinueWatchingLogic.canonicalKey(it) }
+            )
         }.getOrDefault(emptyList())
     }
 
@@ -1661,7 +1722,14 @@ class OtakuLibraryStore(context: Context) {
                 ).ifBlank {
                     com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE
                 },
-                volumeBoostEnabled = o.optBoolean("volumeBoostEnabled", true)
+                volumeBoostEnabled = o.optBoolean("volumeBoostEnabled", true),
+                skipButtonPosition = com.jeiziproductions.yipyip.otaku.core.player.PlayerOverlayCorner.fromNameOrDefault(
+                    if (o.has("skipButtonPosition")) o.optString("skipButtonPosition") else null
+                ),
+                upNextPosition = com.jeiziproductions.yipyip.otaku.core.player.PlayerOverlayCorner.fromNameOrDefault(
+                    if (o.has("upNextPosition")) o.optString("upNextPosition") else null
+                ),
+                swapSideButtons = o.optBoolean("swapSideButtons", false)
             )
         }.getOrDefault(PlayerPreferences())
     }

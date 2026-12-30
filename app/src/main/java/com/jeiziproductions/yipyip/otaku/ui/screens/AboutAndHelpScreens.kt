@@ -83,7 +83,8 @@ enum class HelpTopic(val title: String, val subtitle: String) {
     GETTING_STARTED("Getting Started", "How Yipyip Otaku works"),
     PLAYER_GESTURES("Player Gestures", "Controls and touch shortcuts"),
     EXTENSION_SETUP("Extension Setup Guide", "Install, approve, and load sources"),
-    TROUBLESHOOTING("Troubleshooting", "Common issues and recovery")
+    TROUBLESHOOTING("Troubleshooting", "Common issues and recovery"),
+    SHARE_CARDS("Share Cards", "Create and share your anime picks")
 }
 
 private data class LicenseEntry(
@@ -552,6 +553,61 @@ fun HelpCenterScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
+                        Surface(
+                            color = OtakuColors.Surface,
+                            shape = RoundedCornerShape(OtakuMetrics.CardRadiusLarge),
+                            border = BorderStroke(0.7.dp, OtakuColors.Border),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(OtakuMetrics.CardRadiusLarge))
+                                .clickable { onOpenHelp(HelpTopic.SHARE_CARDS) }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(
+                                    horizontal = OtakuMetrics.CardPadding,
+                                    vertical = 14.dp
+                                ),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(36.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(OtakuColors.SurfaceElevated),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = OtakuIcons.Share,
+                                        contentDescription = null,
+                                        tint = OtakuColors.TextPrimary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = "Share Cards",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = OtakuColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "Recommend & share anime",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = OtakuColors.TextSecondary
+                                    )
+                                }
+                                Icon(
+                                    imageVector = OtakuIcons.ChevronRight,
+                                    contentDescription = null,
+                                    tint = OtakuColors.TextMuted,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -871,6 +927,173 @@ fun HelpGuideScreen(
                     }
                 }
 
+                HelpTopic.SHARE_CARDS -> {
+                    item(key = "sc_recommend_card") {
+                        AboutGroupCard(title = "RECOMMEND THIS ANIME") {
+                            val steps = listOf(
+                                "Open an anime's Details page.",
+                                "Tap the Share icon beside Pin in the top-right corner.",
+                                "Choose a template: Spotlight, Editorial, or Minimal.",
+                                "Select Story (9:16) or Post (4:5) format.",
+                                "Optionally add a short recommendation note (up to 120 characters) or tap a preset.",
+                                "Review the live preview, then tap Save Image or Share."
+                            )
+                            steps.forEachIndexed { idx, text ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        color = OtakuColors.Border.copy(alpha = 0.7f),
+                                        thickness = 0.6.dp,
+                                        modifier = Modifier.padding(horizontal = OtakuMetrics.CardPadding)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = OtakuMetrics.CardPadding, vertical = 11.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = OtakuColors.TextSecondary
+                                    )
+                                    Text(
+                                        text = text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = OtakuColors.TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    item(key = "sc_shelf_card") {
+                        AboutGroupCard(title = "MY ANIME SHELF") {
+                            val steps = listOf(
+                                "Open Library and tap the Share icon in the header (or open a non-empty Custom Collection and tap Share).",
+                                "Choose a source: Favorites, Watchlist, or Collection.",
+                                "Select up to 6 anime. Your selection order is preserved.",
+                                "Pick a template: Top Picks, Otaku Shelf, or Collection.",
+                                "Choose Story (9:16) or Post (4:5) format and an optional heading.",
+                                "Review the live preview, then tap Save Image or Share."
+                            )
+                            steps.forEachIndexed { idx, text ->
+                                if (idx > 0) {
+                                    HorizontalDivider(
+                                        color = OtakuColors.Border.copy(alpha = 0.7f),
+                                        thickness = 0.6.dp,
+                                        modifier = Modifier.padding(horizontal = OtakuMetrics.CardPadding)
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = OtakuMetrics.CardPadding, vertical = 11.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Text(
+                                        text = "${idx + 1}.",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = OtakuColors.TextSecondary
+                                    )
+                                    Text(
+                                        text = text,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = OtakuColors.TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
+                            HorizontalDivider(
+                                color = OtakuColors.Border.copy(alpha = 0.7f),
+                                thickness = 0.6.dp,
+                                modifier = Modifier.padding(horizontal = OtakuMetrics.CardPadding)
+                            )
+                            Text(
+                                text = "Creating a Share Card never modifies your Favorites, Watchlist, or Custom Collections.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextSecondary,
+                                modifier = Modifier.padding(horizontal = OtakuMetrics.CardPadding, vertical = 11.dp)
+                            )
+                        }
+                    }
+                    item(key = "sc_formats_card") {
+                        AboutGroupCard(title = "STORY VS POST") {
+                            Column(
+                                modifier = Modifier.padding(horizontal = OtakuMetrics.CardPadding, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Story — 1080 × 1920 (9:16)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OtakuColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Tall vertical card suited for Stories and fullscreen sharing.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextSecondary
+                                )
+                                HorizontalDivider(
+                                    color = OtakuColors.Border.copy(alpha = 0.7f),
+                                    thickness = 0.6.dp,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                )
+                                Text(
+                                    text = "Post — 1080 × 1350 (4:5)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OtakuColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Balanced portrait card suited for feeds and messages.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                    item(key = "sc_save_share_card") {
+                        AboutGroupCard(title = "SAVE OR SHARE?") {
+                            Column(
+                                modifier = Modifier.padding(horizontal = OtakuMetrics.CardPadding, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Save Image",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OtakuColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Exports a PNG to your device. On Android 10 and newer, it saves to Pictures/Yipyip Otaku; on Android 8–9, you pick the save location.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextSecondary
+                                )
+                                HorizontalDivider(
+                                    color = OtakuColors.Border.copy(alpha = 0.7f),
+                                    thickness = 0.6.dp,
+                                    modifier = Modifier.padding(vertical = 2.dp)
+                                )
+                                Text(
+                                    text = "Share",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OtakuColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Opens the Android Sharesheet so you can send the card directly to another compatible app. Sharing does not save a separate copy to your Gallery.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
                 HelpTopic.TROUBLESHOOTING -> {
                     item(key = "tr_search") {
                         OtakuSearchField(
@@ -987,6 +1210,7 @@ fun HelpGuideScreen(
                                                             TroubleshootingIcon.SETTINGS -> OtakuIcons.Settings
                                                             TroubleshootingIcon.BELL -> OtakuIcons.Bell
                                                             TroubleshootingIcon.UPDATE -> OtakuIcons.Refresh
+                                                            TroubleshootingIcon.SHARE -> OtakuIcons.Share
                                                         },
                                                         contentDescription = null,
                                                         tint = OtakuColors.TextPrimary,

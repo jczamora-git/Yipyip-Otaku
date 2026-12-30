@@ -695,6 +695,81 @@ fun SettingsScreen(
                             onCheckedChange = { onUpdatePlayerPrefs(prefs.copy(volumeBoostEnabled = it)) }
                         )
                     }
+                    Spacer(Modifier.height(OtakuMetrics.Space12))
+                    SettingsGroup(
+                        title = "PLAYER CONTROLS",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
+                        val cornerOptions = com.jeiziproductions.yipyip.otaku.core.player.PlayerOverlayCorner.entries
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = OtakuMetrics.CardPadding, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Skip Button Position",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = OtakuColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Corner for Skip Opening / Ending",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextSecondary
+                                )
+                            }
+                            com.jeiziproductions.yipyip.otaku.ui.components.OtakuCompactDropdown(
+                                selectedLabel = prefs.skipButtonPosition.label,
+                                options = cornerOptions,
+                                selectedOption = prefs.skipButtonPosition,
+                                optionLabel = { it.label },
+                                onSelect = { onUpdatePlayerPrefs(prefs.copy(skipButtonPosition = it)) }
+                            )
+                        }
+                        SettingsSimpleDivider()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = OtakuMetrics.CardPadding, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = "Up Next Position",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = OtakuColors.TextPrimary
+                                )
+                                Text(
+                                    text = "Corner for the next-episode card",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextSecondary
+                                )
+                            }
+                            com.jeiziproductions.yipyip.otaku.ui.components.OtakuCompactDropdown(
+                                selectedLabel = prefs.upNextPosition.label,
+                                options = cornerOptions,
+                                selectedOption = prefs.upNextPosition,
+                                optionLabel = { it.label },
+                                onSelect = { onUpdatePlayerPrefs(prefs.copy(upNextPosition = it)) }
+                            )
+                        }
+                        SettingsSimpleDivider()
+                        SettingsSwitchRow(
+                            title = "Swap Side Buttons",
+                            subtitle = if (prefs.swapSideButtons) "Episode List left · Lock right" else "Lock left · Episode List right",
+                            checked = prefs.swapSideButtons,
+                            onCheckedChange = { onUpdatePlayerPrefs(prefs.copy(swapSideButtons = it)) }
+                        )
+                    }
                 }
             }
             SettingsCategory.DOWNLOADS -> {

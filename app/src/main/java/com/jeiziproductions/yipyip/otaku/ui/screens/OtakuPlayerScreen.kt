@@ -20,6 +20,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
@@ -44,6 +45,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -117,9 +119,15 @@ import com.jeiziproductions.yipyip.otaku.core.model.StreamCandidate
 import com.jeiziproductions.yipyip.otaku.core.model.StreamType
 import com.jeiziproductions.yipyip.otaku.core.model.SubtitleTrack
 import com.jeiziproductions.yipyip.otaku.core.player.AudioTrackCandidate
+import com.jeiziproductions.yipyip.otaku.core.player.AniSkipClient
+import com.jeiziproductions.yipyip.otaku.core.player.AniSkipInterval
+import com.jeiziproductions.yipyip.otaku.core.player.AniSkipResult
+import com.jeiziproductions.yipyip.otaku.core.player.AniSkipStatus
 import com.jeiziproductions.yipyip.otaku.core.player.FriendlyPlaybackError
 import com.jeiziproductions.yipyip.otaku.core.player.PlaybackErrorClassifier
+import com.jeiziproductions.yipyip.otaku.core.player.PlayerOverlayCorner
 import com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic
+import com.jeiziproductions.yipyip.otaku.core.player.UpNextPromptLogic
 import com.jeiziproductions.yipyip.otaku.core.player.VolumeBoostLogic
 import com.jeiziproductions.yipyip.otaku.ui.player.OtakuVolumeBooster
 import com.jeiziproductions.yipyip.otaku.ui.player.VolumeBoostAudioProcessor
@@ -144,6 +152,8 @@ import com.jeiziproductions.yipyip.otaku.ui.player.UpNextEpisodeStatus
 import com.jeiziproductions.yipyip.otaku.ui.stream.StreamGrouping
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMotion
+import com.jeiziproductions.yipyip.otaku.ui.theme.rememberReducedMotionEnabled
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
@@ -408,7 +418,7 @@ fun OtakuPlayerScreen(
                 ) {
                     Icon(
                         imageVector = OtakuIcons.ChevronLeft,
-                        contentDescription = "Open Up Next",
+                        contentDescription = "Episode List",
                         tint = OtakuColors.TextPrimary,
                         modifier = Modifier.size(28.dp)
                     )
@@ -487,6 +497,111 @@ fun OtakuPlayerScreen(
         mutableStateOf(initial)
     }
     var skipOpUsedForEpisode by remember(episode?.id) { mutableStateOf(false) }
+    var upNextDismissedForEpisode by remember(episode?.id) { mutableStateOf(false) }
+    var upNextPromptVisible by remember(episode?.id) { mutableStateOf(false) }
+    var isAdvancingToNext by remember(episode?.id) { mutableStateOf(false) }
+    var aniSkipResult by remember(episode?.id, stream.url) {
+        mutableStateOf(AniSkipResult(status = AniSkipStatus.WAITING_METADATA))
+    }
+    var aniSkipRetryNonce by remember(episode?.id, stream.url) { mutableStateOf(0) }
+    var dismissedSkipKey by remember(episode?.id, stream.url) { mutableStateOf<String?>(null) }
+    val nextEpisode = remember(upNextList, episode?.id) {
+        UpNextPromptLogic.resolveNextEpisode(upNextList, episode)
+    }
+    val activeAniListId = state.currentAniListMedia?.id
+        ?: state.animeDetails?.anilistId
+        ?: state.currentSavedEntry?.anilistId
+    val knownMalId = state.currentAniListMedia?.idMal
+    val resolvedEpisode = remember(episode?.id, episode?.episodeNumber, episode?.displayTitle) {
+        UpNextPromptLogic.resolveEpisodeNumber(episode)
+    }
+    val durationBucket5s = if (durationMs > 0L) durationMs / 5_000L else 0L
+    LaunchedEffect(episode?.id, stream.url, activeAniListId, knownMalId, resolvedEpisode?.number, durationBucket5s, aniSkipRetryNonce) {
+        if (episode == null) {
+            aniSkipResult = AniSkipResult(status = AniSkipStatus.WAITING_METADATA)
+            return@LaunchedEffect
+        }
+        val mappedEp = resolvedEpisode?.number
+        val isInferredEp = resolvedEpisode?.inferredFromTitle == true
+        if (mappedEp == null) {
+            aniSkipResult = AniSkipResult(
+                status = AniSkipStatus.EPISODE_MAPPING_UNAVAILABLE,
+                malId = knownMalId
+            )
+            return@LaunchedEffect
+        }
+        if (durationMs <= 0L) {
+            aniSkipResult = AniSkipResult(
+                status = AniSkipStatus.WAITING_DURATION,
+                malId = knownMalId,
+                episodeNumber = mappedEp,
+                episodeNumberInferred = isInferredEp
+            )
+            return@LaunchedEffect
+        }
+        val resolvedMalId = knownMalId?.takeIf { it > 0 }
+            ?: activeAniListId?.takeIf { it > 0 }?.let { alId ->
+                aniSkipResult = AniSkipResult(
+                    status = AniSkipStatus.FETCHING,
+                    episodeNumber = mappedEp,
+                    episodeNumberInferred = isInferredEp,
+                    durationSec = durationMs / 1000.0,
+                    detail = "Resolving MAL ID"
+                )
+                AniSkipClient.resolveMalIdFromAniList(okHttpClient, alId)
+            }
+        if (resolvedMalId == null || resolvedMalId <= 0) {
+            aniSkipResult = AniSkipResult(
+                status = AniSkipStatus.MISSING_MAL_ID,
+                episodeNumber = mappedEp,
+                episodeNumberInferred = isInferredEp,
+                durationSec = durationMs / 1000.0
+            )
+            return@LaunchedEffect
+        }
+        aniSkipResult = AniSkipResult(
+            status = AniSkipStatus.FETCHING,
+            malId = resolvedMalId,
+            episodeNumber = mappedEp,
+            episodeNumberInferred = isInferredEp,
+            durationSec = durationMs / 1000.0
+        )
+        val fetched = AniSkipClient.fetchSkipTimes(
+            okHttpClient = okHttpClient,
+            malId = resolvedMalId,
+            episodeNumber = mappedEp,
+            episodeLengthSec = durationMs / 1000.0,
+            forceRefresh = aniSkipRetryNonce > 0
+        )
+        aniSkipResult = fetched.copy(episodeNumberInferred = isInferredEp)
+    }
+    val seekBarSkipMarkers = remember(durationMs, aniSkipResult) {
+        UpNextPromptLogic.computeSeekBarMarkers(durationMs, aniSkipResult)
+    }
+    val aniSkipEndingInterval = aniSkipResult.ending
+    val activeSkipInterval = remember(currentPositionMs, durationMs, aniSkipResult) {
+        UpNextPromptLogic.findActiveSkipInterval(currentPositionMs, durationMs, aniSkipResult)
+    }
+    val upNextTrigger = remember(durationMs, aniSkipEndingInterval) {
+        UpNextPromptLogic.resolveTrigger(durationMs, aniSkipEndingInterval)
+    }
+    val upNextDiagnostics = remember(
+        currentPositionMs,
+        durationMs,
+        upNextTrigger,
+        nextEpisode,
+        upNextDismissedForEpisode,
+        isAdvancingToNext
+    ) {
+        UpNextPromptLogic.buildDiagnostics(
+            positionMs = currentPositionMs,
+            durationMs = durationMs,
+            trigger = upNextTrigger,
+            nextEpisode = nextEpisode,
+            dismissedForEpisode = upNextDismissedForEpisode,
+            isTransitioning = isAdvancingToNext
+        )
+    }
     var audioTrackOptions by remember(stream.url) { mutableStateOf<List<OtakuAudioTrackOption>>(emptyList()) }
     var selectedAudioId by remember(stream.url) { mutableStateOf<String?>(null) }
     var autoAudioAppliedForStream by remember(stream.url) { mutableStateOf(false) }
@@ -776,6 +891,19 @@ fun OtakuPlayerScreen(
             volumeBooster.release()
             exoPlayer.release()
         }
+    }
+
+    LaunchedEffect(currentPositionMs, durationMs, upNextTrigger, nextEpisode?.id, upNextDismissedForEpisode, isAdvancingToNext, exoPlayer) {
+        upNextPromptVisible = UpNextPromptLogic.shouldShowPrompt(
+            positionMs = currentPositionMs,
+            durationMs = durationMs,
+            trigger = upNextTrigger,
+            hasNextEpisode = nextEpisode != null,
+            dismissedForEpisode = upNextDismissedForEpisode,
+            currentlyVisible = upNextPromptVisible,
+            isPlayingAd = exoPlayer.isPlayingAd,
+            isTransitioning = isAdvancingToNext
+        )
     }
 
     LaunchedEffect(exoPlayer) {
@@ -1181,26 +1309,6 @@ fun OtakuPlayerScreen(
             }
         }
 
-        // Locked state minimal unlock button
-        if (isLocked && controlsVisible) {
-            Surface(
-                color = Color.Black.copy(alpha = 0.72f),
-                shape = CircleShape,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .displayCutoutPadding()
-                    .padding(start = 18.dp)
-            ) {
-                IconButton(onClick = { isLocked = false }) {
-                    Icon(
-                        imageVector = OtakuIcons.Lock,
-                        contentDescription = "Unlock gestures",
-                        tint = OtakuColors.TextPrimary
-                    )
-                }
-            }
-        }
-
         // Main Yipyip-style controls overlay with visible full-player dimming scrim + edge gradients
         // Layer order: PlayerView (bottom) -> Dimming scrim & edge gradients -> Controls -> Overlays
         AnimatedVisibility(
@@ -1282,15 +1390,7 @@ fun OtakuPlayerScreen(
                             )
                         }
                     }
-                    // Original Yipyip-style top right actions: Lock, Fit, Settings
-                    IconButton(onClick = { isLocked = true }) {
-                        Icon(
-                            imageVector = OtakuIcons.LockOpen,
-                            contentDescription = "Lock",
-                            tint = OtakuColors.TextPrimary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+                    // Original Yipyip-style top right actions: Fit, Settings
                     IconButton(onClick = { isZoomFill = !isZoomFill }) {
                         Icon(
                             imageVector = OtakuIcons.AspectRatio,
@@ -1312,13 +1412,17 @@ fun OtakuPlayerScreen(
                     }
                 }
 
-                // Right-edge Up Next drawer chevron matching original Yipyip PlayerScreen
+                // Episode List edge chevron (swappable with Lock/Unlock via Swap Side Buttons preference)
+                val swapSides = state.playerPrefs.swapSideButtons
                 if (upNextList.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .align(Alignment.CenterEnd)
+                            .align(if (swapSides) Alignment.CenterStart else Alignment.CenterEnd)
                             .displayCutoutPadding()
-                            .padding(end = 6.dp)
+                            .padding(
+                                start = if (swapSides) 12.dp else 0.dp,
+                                end = if (swapSides) 0.dp else 6.dp
+                            )
                             .size(48.dp)
                             .clip(CircleShape)
                             .background(Color.Black.copy(alpha = 0.22f))
@@ -1330,7 +1434,7 @@ fun OtakuPlayerScreen(
                     ) {
                         Icon(
                             imageVector = OtakuIcons.ChevronLeft,
-                            contentDescription = "Open Up Next",
+                            contentDescription = "Episode List",
                             tint = OtakuColors.TextPrimary,
                             modifier = Modifier.size(28.dp)
                         )
@@ -1410,6 +1514,7 @@ fun OtakuPlayerScreen(
                         bufferedPositionMs = bufferedPositionMs,
                         durationMs = durationMs,
                         enabled = durationMs > 0L,
+                        skipMarkers = seekBarSkipMarkers,
                         onScrubStart = { isSeeking = true },
                         onScrubChange = { ms -> currentPositionMs = ms },
                         onScrubEnd = { ms ->
@@ -1450,7 +1555,7 @@ fun OtakuPlayerScreen(
                                     softWrap = false
                                 )
                             }
-                            if (showSkipOp) {
+                            if (showSkipOp && activeSkipInterval?.isOpening != true && aniSkipResult.opening == null) {
                                 Surface(
                                     color = OtakuColors.Surface.copy(alpha = 0.85f),
                                     shape = CircleShape,
@@ -1467,7 +1572,7 @@ fun OtakuPlayerScreen(
                                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
                                     ) {
                                         Text(
-                                            text = "Skip OP (+95s)",
+                                            text = "Skip 95s (Manual)",
                                             color = OtakuColors.TextPrimary,
                                             style = MaterialTheme.typography.labelSmall,
                                             maxLines = 1,
@@ -1489,6 +1594,152 @@ fun OtakuPlayerScreen(
                 }
             }
         }
+
+        // Single shared Lock/Unlock button pinned to left-center (or right-center when swapped)
+        val swapSideButtons = state.playerPrefs.swapSideButtons
+        if (controlsVisible && !showSettingsOverlay && !showSubtitleAppearance && !showUpNextDrawer) {
+            Surface(
+                color = Color.Black.copy(alpha = 0.72f),
+                shape = CircleShape,
+                modifier = Modifier
+                    .align(if (swapSideButtons) Alignment.CenterEnd else Alignment.CenterStart)
+                    .displayCutoutPadding()
+                    .padding(
+                        start = if (swapSideButtons) 0.dp else 18.dp,
+                        end = if (swapSideButtons) 18.dp else 0.dp
+                    )
+            ) {
+                IconButton(onClick = { isLocked = !isLocked }) {
+                    Icon(
+                        imageVector = if (isLocked) OtakuIcons.Lock else OtakuIcons.LockOpen,
+                        contentDescription = if (isLocked) "Unlock gestures" else "Lock gestures",
+                        tint = OtakuColors.TextPrimary,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
+        }
+
+        // Controls-independent contextual overlay layer for AniSkip OP/ED and Up Next.
+        // Coordinates shared corners into a vertical stack so buttons never overlap.
+        val reducedMotionForActions = rememberReducedMotionEnabled()
+        val overlaysClear = !isLocked &&
+            !showSettingsOverlay &&
+            !showSubtitleAppearance &&
+            !showUpNextDrawer
+        val activeSkipKey = activeSkipInterval?.let { "${it.skipType}:${it.startTimeSec.toLong()}" }
+        val showContextualSkip = overlaysClear &&
+            activeSkipInterval != null &&
+            activeSkipKey != dismissedSkipKey
+        val showFloatingUpNext = overlaysClear &&
+            nextEpisode != null &&
+            upNextPromptVisible
+        val skipCorner = state.playerPrefs.skipButtonPosition
+        val upNextCorner = state.playerPrefs.upNextPosition
+
+        PlayerOverlayCorner.entries.forEach { corner ->
+            val cornerHasSkip = showContextualSkip && skipCorner == corner
+            val cornerHasUpNext = showFloatingUpNext && upNextCorner == corner
+            if (cornerHasSkip || cornerHasUpNext) {
+                val align = when (corner) {
+                    PlayerOverlayCorner.BOTTOM_RIGHT -> Alignment.BottomEnd
+                    PlayerOverlayCorner.BOTTOM_LEFT -> Alignment.BottomStart
+                    PlayerOverlayCorner.TOP_RIGHT -> Alignment.TopEnd
+                    PlayerOverlayCorner.TOP_LEFT -> Alignment.TopStart
+                }
+                val isTop = corner == PlayerOverlayCorner.TOP_LEFT || corner == PlayerOverlayCorner.TOP_RIGHT
+                val isEnd = corner == PlayerOverlayCorner.TOP_RIGHT || corner == PlayerOverlayCorner.BOTTOM_RIGHT
+                val verticalPad = when {
+                    isTop && controlsVisible -> 72.dp
+                    isTop -> 24.dp
+                    controlsVisible -> 108.dp
+                    else -> 24.dp
+                }
+                Column(
+                    modifier = Modifier
+                        .align(align)
+                        .displayCutoutPadding()
+                        .navigationBarsPadding()
+                        .padding(
+                            start = if (!isEnd) 16.dp else 0.dp,
+                            end = if (isEnd) 16.dp else 0.dp,
+                            top = if (isTop) verticalPad else 0.dp,
+                            bottom = if (!isTop) verticalPad else 0.dp
+                        ),
+                    horizontalAlignment = if (isEnd) Alignment.End else Alignment.Start,
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    AnimatedVisibility(
+                        visible = cornerHasSkip,
+                        enter = if (reducedMotionForActions) fadeIn(tween(0)) else fadeIn(tween(OtakuMotion.FastMs)),
+                        exit = if (reducedMotionForActions) fadeOut(tween(0)) else fadeOut(tween(OtakuMotion.FastMs))
+                    ) {
+                        activeSkipInterval?.let { interval ->
+                            Surface(
+                                color = OtakuColors.SelectedControl,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val endMs = (interval.endTimeSec * 1000.0).toLong()
+                                        val clamped = if (durationMs > 0L) endMs.coerceIn(0L, durationMs) else endMs.coerceAtLeast(0L)
+                                        exoPlayer.seekTo(clamped)
+                                        currentPositionMs = clamped
+                                        dismissedSkipKey = activeSkipKey
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = if (interval.isOpening) "Skip Opening" else "Skip Ending",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = OtakuColors.SelectedControlText,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                    Icon(
+                                        imageVector = OtakuIcons.ChevronRight,
+                                        contentDescription = null,
+                                        tint = OtakuColors.SelectedControlText,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = cornerHasUpNext,
+                        enter = if (reducedMotionForActions) fadeIn(tween(0)) else fadeIn(tween(OtakuMotion.FastMs)) + slideInVertically(tween(OtakuMotion.FastMs)) { it / 3 },
+                        exit = if (reducedMotionForActions) fadeOut(tween(0)) else fadeOut(tween(OtakuMotion.FastMs))
+                    ) {
+                        nextEpisode?.let { targetNext ->
+                            UpNextPromptCard(
+                                nextEpisodeLabel = UpNextPromptLogic.formatNextEpisodeLabel(targetNext),
+                                isAdvancing = isAdvancingToNext,
+                                onPlayNext = {
+                                    if (isAdvancingToNext) return@UpNextPromptCard
+                                    isAdvancingToNext = true
+                                    val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                                    val dur = exoPlayer.duration.coerceAtLeast(0L)
+                                    flushProgress(pos, dur)
+                                    onSelectEpisode(targetNext)
+                                },
+                                onDismiss = {
+                                    upNextDismissedForEpisode = true
+                                    upNextPromptVisible = false
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
         // Original Yipyip full-page Playback settings overlay (Quality, Audio, Subtitles, Speed)
         val scope = rememberCoroutineScope()
         val activeSubTrack = validSubtitles.firstOrNull { it.url == selectedSubtitleUrl }
@@ -1513,6 +1764,9 @@ fun OtakuPlayerScreen(
             selectedSubtitleUrl = selectedSubtitleUrl,
             currentSpeed = playbackSpeed,
             currentSubtitleOffsetMs = activeSubtitleOffsetMs,
+            aniSkipResult = aniSkipResult,
+            onRetryAniSkip = { aniSkipRetryNonce += 1 },
+            upNextDiagnostics = upNextDiagnostics,
             onApply = { newStream, newAudioId, audioChanged, newSubUrl, subChanged, newSpeed, newSubtitleOffsetMs ->
                 if (newSpeed != null) {
                     playbackSpeed = newSpeed
@@ -1734,4 +1988,103 @@ private fun normalizeSubtitleLanguage(raw: String): String {
     return parsed?.takeIf { it.isNotBlank() && !it.equals(trimmed, ignoreCase = true) }
         ?.replaceFirstChar { it.uppercase() }
         ?: trimmed
+}
+
+/**
+ * Compact monochrome AMOLED floating prompt shown near the end of an episode
+ * (using validated AniSkip ED timestamps when available, otherwise duration fallback).
+ */
+@Composable
+private fun UpNextPromptCard(
+    nextEpisodeLabel: String,
+    isAdvancing: Boolean,
+    onPlayNext: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = OtakuColors.SurfaceElevated.copy(alpha = 0.94f),
+        shape = RoundedCornerShape(16.dp),
+        border = BorderStroke(0.8.dp, OtakuColors.BorderStrong),
+        modifier = modifier.widthIn(min = 210.dp, max = 280.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = "UP NEXT",
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OtakuColors.TextSecondary,
+                    maxLines = 1
+                )
+                Text(
+                    text = nextEpisodeLabel,
+                    style = MaterialTheme.typography.bodySmall,
+                    fontWeight = FontWeight.Medium,
+                    color = OtakuColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    color = OtakuColors.SelectedControl,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(CircleShape)
+                        .clickable(enabled = !isAdvancing, onClick = onPlayNext)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isAdvancing) "Loading..." else "Play Next",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = OtakuColors.SelectedControlText,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                        if (!isAdvancing) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = OtakuIcons.ChevronRight,
+                                contentDescription = null,
+                                tint = OtakuColors.SelectedControlText,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                    }
+                }
+                Surface(
+                    color = OtakuColors.Surface,
+                    shape = CircleShape,
+                    border = BorderStroke(0.6.dp, OtakuColors.Border),
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = OtakuIcons.Close,
+                            contentDescription = "Dismiss Up Next",
+                            tint = OtakuColors.TextSecondary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }
