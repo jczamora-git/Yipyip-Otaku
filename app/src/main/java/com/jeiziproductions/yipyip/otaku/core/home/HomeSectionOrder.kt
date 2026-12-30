@@ -10,6 +10,11 @@ enum class HomeSectionId(
     val title: String,
     val subtitle: String
 ) {
+    PINNED(
+        stableId = "pinned",
+        title = "Pinned",
+        subtitle = "Your priority anime"
+    ),
     CONTINUE_WATCHING(
         stableId = "continue_watching",
         title = "Continue Watching",
@@ -48,6 +53,7 @@ enum class HomeSectionId(
 
     companion object {
         val DEFAULT_ORDER: List<HomeSectionId> = listOf(
+            PINNED,
             CONTINUE_WATCHING,
             FOR_YOU,
             BECAUSE_YOU_WATCHED,
@@ -116,6 +122,24 @@ object HomeSectionOrdering {
 
     fun isDefaultLayout(order: List<HomeSectionId>, hidden: Set<HomeSectionId>): Boolean =
         order == HomeSectionId.DEFAULT_ORDER && hidden.isEmpty()
+
+    /**
+     * Derives the Home display order so [HomeSectionId.PINNED] is always the FIRST
+     * content section whenever [hasPinnedAnime] is true, and omitted when empty.
+     * Never mutates or resets the user's persisted [savedOrder].
+     */
+    fun effectiveDisplayOrder(
+        savedOrder: List<HomeSectionId>,
+        hidden: Set<HomeSectionId>,
+        hasPinnedAnime: Boolean
+    ): List<HomeSectionId> {
+        val nonPinned = savedOrder.filter { it != HomeSectionId.PINNED && it !in hidden }
+        return if (hasPinnedAnime) {
+            listOf(HomeSectionId.PINNED) + nonPinned
+        } else {
+            nonPinned
+        }
+    }
 
     /**
      * Normalizes persisted hidden section IDs:

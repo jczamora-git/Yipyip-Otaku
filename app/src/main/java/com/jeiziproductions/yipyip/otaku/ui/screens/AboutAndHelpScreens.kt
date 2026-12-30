@@ -3,10 +3,18 @@ package com.jeiziproductions.yipyip.otaku.ui.screens
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +29,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -33,10 +42,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
@@ -48,12 +59,20 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.jeiziproductions.yipyip.otaku.BuildConfig
 import com.jeiziproductions.yipyip.otaku.R
+import com.jeiziproductions.yipyip.otaku.core.settings.HelpCenterCatalog
+import com.jeiziproductions.yipyip.otaku.core.settings.TroubleshootingAction
+import com.jeiziproductions.yipyip.otaku.core.settings.TroubleshootingFilter
+import com.jeiziproductions.yipyip.otaku.core.settings.TroubleshootingIcon
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuAdaptiveModal
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuBadge
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuCompactButton
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuEmptyState
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuFilterPill
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuOutlinedButton
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPageHeader
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSearchField
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSegmentedControl
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
 
@@ -142,11 +161,16 @@ private val OPEN_SOURCE_LICENSES = listOf(
  * BuildConfig version pill with 7-tap hidden Developer Mode unlock, GitHub link,
  * open-source licenses link, and third-party service attribution.
  */
+/**
+ * Pure About Yipyip Otaku destination (kept separate from Help & Guides).
+ */
 @Composable
 fun AboutOtakuScreen(
     developerModeEnabled: Boolean,
     onEnableDeveloperMode: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenHelp: (HelpTopic) -> Unit = {},
+    onShowOnboarding: () -> Unit = {}
 ) {
     val context = LocalContext.current
     var versionTaps by remember { mutableIntStateOf(0) }
@@ -437,12 +461,209 @@ fun OpenSourceLicensesSheet(
     }
 }
 
+/**
+ * Dedicated Help & Guides landing page (kept separate from About Yipyip Otaku).
+ */
+@Composable
+fun HelpCenterScreen(
+    onOpenHelp: (HelpTopic) -> Unit,
+    onShowOnboarding: () -> Unit,
+    onBack: () -> Unit
+) {
+    var helpQuery by remember { mutableStateOf("") }
+    var expandedQuickHelpId by remember { mutableStateOf<String?>(null) }
+
+    val filteredQuickHelp = remember(helpQuery) { HelpCenterCatalog.filterQuickHelp(helpQuery) }
+    val matchingTopics = remember(helpQuery) {
+        val q = helpQuery.trim().lowercase()
+        if (q.isEmpty()) HelpTopic.entries
+        else HelpTopic.entries.filter {
+            it.title.lowercase().contains(q) || it.subtitle.lowercase().contains(q)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(OtakuColors.Background)
+    ) {
+        OtakuPageHeader(
+            title = "Help & Guides",
+            subtitle = "Everything you need to enjoy Yipyip Otaku",
+            onBack = onBack
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .navigationBarsPadding(),
+            contentPadding = PaddingValues(
+                horizontal = OtakuMetrics.ScreenHorizontal,
+                vertical = OtakuMetrics.Space12
+            ),
+            verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space16)
+        ) {
+            item(key = "help_search") {
+                OtakuSearchField(
+                    value = helpQuery,
+                    onValueChange = { helpQuery = it },
+                    placeholder = "Search help..."
+                )
+            }
+
+            if (matchingTopics.isNotEmpty() && helpQuery.isBlank()) {
+                item(key = "help_grid") {
+                    Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                        ) {
+                            HelpCenterTile(
+                                icon = OtakuIcons.Sparkle,
+                                title = "Getting Started",
+                                subtitle = "3-step quick start",
+                                onClick = { onOpenHelp(HelpTopic.GETTING_STARTED) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            HelpCenterTile(
+                                icon = OtakuIcons.Play,
+                                title = "Player Gestures",
+                                subtitle = "Interactive demos",
+                                onClick = { onOpenHelp(HelpTopic.PLAYER_GESTURES) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                        ) {
+                            HelpCenterTile(
+                                icon = OtakuIcons.Extensions,
+                                title = "Extensions",
+                                subtitle = "Setup & states",
+                                onClick = { onOpenHelp(HelpTopic.EXTENSION_SETUP) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            HelpCenterTile(
+                                icon = OtakuIcons.Info,
+                                title = "Troubleshooting",
+                                subtitle = "Fix common issues",
+                                onClick = { onOpenHelp(HelpTopic.TROUBLESHOOTING) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+                }
+            }
+
+            if (filteredQuickHelp.isNotEmpty()) {
+                item(key = "quick_help") {
+                    AboutGroupCard(title = "QUICK HELP") {
+                        filteredQuickHelp.forEachIndexed { idx, item ->
+                            if (idx > 0) {
+                                HorizontalDivider(
+                                    color = OtakuColors.Border.copy(alpha = 0.7f),
+                                    thickness = 0.6.dp,
+                                    modifier = Modifier.padding(horizontal = OtakuMetrics.CardPadding)
+                                )
+                            }
+                            val expanded = expandedQuickHelpId == item.id
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { expandedQuickHelpId = if (expanded) null else item.id }
+                                    .padding(horizontal = OtakuMetrics.CardPadding, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = item.title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = OtakuColors.TextPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = if (expanded) OtakuIcons.ChevronUp else OtakuIcons.ChevronDown,
+                                        contentDescription = if (expanded) "Collapse" else "Expand",
+                                        tint = OtakuColors.TextMuted,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                if (expanded) {
+                                    Text(
+                                        text = item.answer,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = OtakuColors.TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                        if (helpQuery.isBlank()) {
+                            HorizontalDivider(
+                                color = OtakuColors.Border.copy(alpha = 0.7f),
+                                thickness = 0.6.dp,
+                                modifier = Modifier.padding(horizontal = OtakuMetrics.CardPadding)
+                            )
+                            AboutRow(
+                                label = "Show Onboarding",
+                                value = "Replay",
+                                showChevron = true,
+                                onClick = onShowOnboarding
+                            )
+                        }
+                    }
+                }
+            } else if (helpQuery.isNotBlank()) {
+                item(key = "help_no_match") {
+                    Text(
+                        text = "No help topics matched \"$helpQuery\".",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OtakuColors.TextMuted,
+                        modifier = Modifier.padding(vertical = OtakuMetrics.Space12)
+                    )
+                }
+            }
+
+            item { Spacer(Modifier.height(OtakuMetrics.Space16)) }
+        }
+    }
+}
+
 @Composable
 fun HelpGuideScreen(
     topic: HelpTopic,
     onOpenExtensions: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenSearch: () -> Unit = {},
+    onOpenHome: () -> Unit = {},
+    onOpenLibrary: () -> Unit = {},
+    onOpenPlayerGestures: () -> Unit = {},
+    onOpenDownloads: () -> Unit = {},
+    onOpenSubtitleSettings: () -> Unit = {},
+    onOpenSettings: () -> Unit = {},
+    onOpenUpdates: () -> Unit = {},
+    activeExtensionCount: Int = 0,
+    volumeBoostEnabled: Boolean = true
 ) {
+    var expandedTroubleId by remember { mutableStateOf<String?>(null) }
+    var expandedWhyId by remember { mutableStateOf<String?>(null) }
+    var troubleQuery by remember { mutableStateOf("") }
+    var selectedTroubleFilterName by rememberSaveable { mutableStateOf(TroubleshootingFilter.ALL.name) }
+    val activeTroubleFilter = remember(selectedTroubleFilterName) {
+        TroubleshootingFilter.entries.firstOrNull { it.name == selectedTroubleFilterName }
+            ?: TroubleshootingFilter.ALL
+    }
+    val filteredTroubleIssues = remember(troubleQuery, activeTroubleFilter) {
+        HelpCenterCatalog.filterTroubleshooting(troubleQuery, activeTroubleFilter)
+    }
+    var playerGuideMode by rememberSaveable { mutableIntStateOf(0) }
+    var lastSelectedGestureName by rememberSaveable { mutableStateOf(com.jeiziproductions.yipyip.otaku.core.settings.PlayerGestureDemo.SINGLE_TAP.name) }
+    var lastSelectedControlName by rememberSaveable { mutableStateOf(GuidePlayerControl.UP_NEXT.name) }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -462,92 +683,186 @@ fun HelpGuideScreen(
                 horizontal = OtakuMetrics.ScreenHorizontal,
                 vertical = OtakuMetrics.Space12
             ),
-            verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space16)
+            verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
         ) {
             when (topic) {
                 HelpTopic.GETTING_STARTED -> {
-                    item {
-                        AboutGroupCard(title = "QUICK START") {
-                            val steps = listOf(
-                                "Use the preconfigured repository or add your own in Extensions.",
-                                "Download a compatible extension.",
-                                "Review and approve the extension prompt when required.",
-                                "Load the installed extension to activate its streaming sources.",
-                                "Search or browse anime via Discover and Search.",
-                                "Select a matching streaming source for the anime.",
-                                "Pick an episode and enjoy playback."
-                            )
-                            NumberedStepsContent(steps)
-                        }
+                    val hasActiveSources = activeExtensionCount > 0
+                    item(key = "gs_sec_basics") {
+                        Text(
+                            text = "THE BASICS",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = OtakuColors.TextMuted,
+                            modifier = Modifier.padding(horizontal = OtakuMetrics.Space4)
+                        )
                     }
-                    item {
-                        AboutGroupCard(title = "EXTENSION STATUSES") {
-                            Column(
-                                modifier = Modifier.padding(OtakuMetrics.CardPadding),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                StatusExplanation("Available", "The extension can be downloaded from a configured repository.")
-                                StatusExplanation("Downloaded", "The extension is installed locally but not currently active.")
-                                StatusExplanation("Loaded", "The extension is active and its streaming sources are ready to use.")
-                            }
-                        }
+                    item(key = "gs_step1") {
+                        VisualGuideStepCard(
+                            stepLabel = "STEP 1",
+                            icon = OtakuIcons.Extensions,
+                            title = "Set Up Sources",
+                            description = "Extensions provide streaming sources. Approved extensions can restore automatically.",
+                            statusNote = if (hasActiveSources) {
+                                "$activeExtensionCount active source${if (activeExtensionCount == 1) "" else "s"} ready"
+                            } else "No active sources loaded yet",
+                            isReady = hasActiveSources,
+                            actionLabel = "Manage Extensions",
+                            onAction = onOpenExtensions
+                        )
                     }
-                    item {
-                        OtakuCompactButton(
-                            label = "Manage Extensions",
-                            onClick = onOpenExtensions,
-                            primary = true
+                    item(key = "gs_step2") {
+                        VisualGuideStepCard(
+                            stepLabel = "STEP 2",
+                            icon = OtakuIcons.Search,
+                            title = "Find an Anime",
+                            description = "Search by title, explore filters, or use Shuffle to discover anime.",
+                            actionLabel = "Open Search",
+                            onAction = onOpenSearch
+                        )
+                    }
+                    item(key = "gs_step3") {
+                        VisualGuideStepCard(
+                            stepLabel = "STEP 3",
+                            icon = OtakuIcons.Play,
+                            title = "Start Watching",
+                            description = "Open Anime Details, pick an episode, and tap Play. Yipyip auto-selects a compatible source — or switch servers manually if needed.",
+                            actionLabel = "Learn Player Controls",
+                            onAction = onOpenPlayerGestures
+                        )
+                    }
+                    item(key = "gs_sec_yours") {
+                        Text(
+                            text = "MAKE IT YOURS (OPTIONAL)",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = OtakuColors.TextMuted,
+                            modifier = Modifier.padding(start = OtakuMetrics.Space4, top = OtakuMetrics.Space4)
+                        )
+                    }
+                    item(key = "gs_step4") {
+                        VisualGuideStepCard(
+                            stepLabel = "STEP 4",
+                            icon = OtakuIcons.LibraryAdd,
+                            title = "Save & Organize Anime",
+                            description = "On Anime Details, tap the Library icon to set a Watchlist status, add to Collections, or bookmark Favorites.",
+                            preview = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        MiniGuideTag(label = "Watchlist", detail = "Status & Auto", modifier = Modifier.weight(1f))
+                                        MiniGuideTag(label = "Collections", detail = "Custom groups", modifier = Modifier.weight(1f))
+                                        MiniGuideTag(label = "Favorites", detail = "Quick access", modifier = Modifier.weight(1f))
+                                    }
+                                    Text(
+                                        text = "Interested picks from recommendations stay separate from Favorites and Watchlist.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = OtakuColors.TextMuted
+                                    )
+                                }
+                            },
+                            actionLabel = "Open Library",
+                            onAction = onOpenLibrary
+                        )
+                    }
+                    item(key = "gs_step5") {
+                        VisualGuideStepCard(
+                            stepLabel = "STEP 5",
+                            icon = OtakuIcons.Download,
+                            title = "Download & Watch Offline",
+                            description = "Open an episode's menu and choose Download Episode. Pick a quality — Yipyip selects a compatible stream automatically.",
+                            preview = {
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        MiniFlowPill("Episode Menu", modifier = Modifier.weight(1f))
+                                        Text("›", color = OtakuColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                                        MiniFlowPill("Download", modifier = Modifier.weight(1f))
+                                        Text("›", color = OtakuColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                                        MiniFlowPill("Downloads", modifier = Modifier.weight(1f))
+                                        Text("›", color = OtakuColors.TextMuted, style = MaterialTheme.typography.labelSmall)
+                                        MiniFlowPill("Play Offline", modifier = Modifier.weight(1f))
+                                    }
+                                    Text(
+                                        text = "Availability depends on source and stream format. Some mirrors may reject downloads; HLS streams are cached for in-app playback.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = OtakuColors.TextMuted
+                                    )
+                                }
+                            },
+                            actionLabel = "Open Downloads",
+                            onAction = onOpenDownloads
                         )
                     }
                 }
 
                 HelpTopic.PLAYER_GESTURES -> {
-                    item {
-                        AboutGroupCard(title = "TOUCH GESTURES") {
-                            Column(
-                                modifier = Modifier.padding(OtakuMetrics.CardPadding),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                StatusExplanation("Single tap", "Show or hide player controls.")
-                                StatusExplanation("Double tap left / right", "Rewind or forward 10 seconds.")
-                                StatusExplanation("Horizontal drag", "Precise timeline scrubbing. Release to seek.")
-                                StatusExplanation("Vertical drag (left)", "Adjust screen brightness.")
-                                StatusExplanation("Vertical drag (right)", "Adjust media volume.")
-                                StatusExplanation("Right-edge chevron", "Open the Up Next episode drawer.")
-                                StatusExplanation("Lock icon", "Lock touch gestures to prevent accidental taps.")
-                            }
-                        }
+                    item(key = "pg_mode_selector") {
+                        OtakuSegmentedControl(
+                            options = listOf("Gestures", "Controls"),
+                            selectedIndex = playerGuideMode,
+                            onSelect = { playerGuideMode = it }
+                        )
                     }
-                    item {
-                        AboutGroupCard(title = "PLAYBACK CONTROLS") {
-                            Column(
-                                modifier = Modifier.padding(OtakuMetrics.CardPadding),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                StatusExplanation("Skip OP (+95s)", "Appears during the first 5 minutes of an episode.")
-                                StatusExplanation("Playback settings", "Switch quality/server, audio track, subtitles, timing, and speed.")
-                                StatusExplanation("Subtitle Appearance", "Customize vertical position, size, style, color, and background.")
-                            }
+                    if (playerGuideMode == 0) {
+                        val initialGesture = com.jeiziproductions.yipyip.otaku.core.settings.PlayerGestureDemo.entries
+                            .firstOrNull { it.name == lastSelectedGestureName }
+                            ?: com.jeiziproductions.yipyip.otaku.core.settings.PlayerGestureDemo.SINGLE_TAP
+                        item(key = "pg_demo") {
+                            PlayerGestureDemoCard(
+                                volumeBoostEnabled = volumeBoostEnabled,
+                                initialGesture = initialGesture,
+                                onGestureChanged = { lastSelectedGestureName = it.name }
+                            )
+                        }
+                    } else {
+                        val initialControl = GuidePlayerControl.entries
+                            .firstOrNull { it.name == lastSelectedControlName }
+                            ?: GuidePlayerControl.UP_NEXT
+                        item(key = "pg_controls_map") {
+                            PlayerControlsMapCard(
+                                initialControl = initialControl,
+                                onControlChanged = { lastSelectedControlName = it.name }
+                            )
                         }
                     }
                 }
 
                 HelpTopic.EXTENSION_SETUP -> {
-                    item {
-                        AboutGroupCard(title = "SETUP & ACTIVATION") {
-                            NumberedStepsContent(
-                                listOf(
-                                    "Open Extensions from the bottom navigation bar.",
-                                    "Open Available and browse Recommended picks or search by name.",
-                                    "Tap Install & Load, review the integrity note, and confirm approval.",
-                                    "If an extension is already Downloaded, tap Load to activate it.",
-                                    "Use Unload to temporarily disable an extension without deleting it.",
-                                    "Use Remove to delete the plugin file while keeping library and watch history."
-                                )
-                            )
+                    item(key = "ext_flow") {
+                        AboutGroupCard(title = "EXTENSION LIFECYCLE") {
+                            Column(
+                                modifier = Modifier.padding(OtakuMetrics.CardPadding),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                StatusFlowRow(icon = OtakuIcons.Compass, title = "Available", description = "Listed in a configured repository, ready to install.")
+                                FlowConnector()
+                                StatusFlowRow(icon = OtakuIcons.Download, title = "Downloaded", description = "Installed locally on device, not yet active.")
+                                FlowConnector()
+                                StatusFlowRow(icon = OtakuIcons.CheckCircle, title = "Loaded", description = "Active and ready for search & streaming. Approved plugins auto-restore on launch.")
+                            }
                         }
                     }
-                    item {
+                    item(key = "ext_actions") {
+                        AboutGroupCard(title = "ACTIONS") {
+                            Column(
+                                modifier = Modifier.padding(OtakuMetrics.CardPadding),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                StatusExplanation("Open Extensions", "Access Extensions from the Yipyip hub tab.")
+                                StatusExplanation("Install", "Download an extension from an approved repository and confirm the integrity prompt.")
+                                StatusExplanation("Load", "Activate a Downloaded extension to enable its sources.")
+                                StatusExplanation("Unload", "Temporarily deactivate without deleting the plugin file.")
+                                StatusExplanation("Remove", "Delete the local extension while keeping library and watch history safe.")
+                            }
+                        }
+                    }
+                    item(key = "ext_cta") {
                         OtakuCompactButton(
                             label = "Manage Extensions",
                             onClick = onOpenExtensions,
@@ -557,69 +872,298 @@ fun HelpGuideScreen(
                 }
 
                 HelpTopic.TROUBLESHOOTING -> {
-                    item {
-                        AboutGroupCard(title = "SOURCE NOT ACTIVE") {
-                            Column(
-                                modifier = Modifier.padding(OtakuMetrics.CardPadding),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "This streaming source is not currently loaded.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = OtakuColors.TextSecondary
-                                )
-                                Text(
-                                    text = "Tap Load Extension to activate it, Change Source to pick another provider, or Retry after loading.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = OtakuColors.TextMuted
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        AboutGroupCard(title = "SOURCE NO LONGER AVAILABLE") {
-                            Column(
-                                modifier = Modifier.padding(OtakuMetrics.CardPadding),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "The previously selected source could not be found.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = OtakuColors.TextSecondary
-                                )
-                                Text(
-                                    text = "Use Find Sources to link another matching provider, or check Manage Extensions to reinstall it.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = OtakuColors.TextMuted
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        AboutGroupCard(title = "EXTENSION COMPATIBILITY ERROR") {
-                            Column(
-                                modifier = Modifier.padding(OtakuMetrics.CardPadding),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                Text(
-                                    text = "This extension may be incompatible with the current runtime.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = OtakuColors.TextSecondary
-                                )
-                                Text(
-                                    text = "Check Extensions for updates, or select a different working source.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = OtakuColors.TextMuted
-                                )
-                            }
-                        }
-                    }
-                    item {
-                        OtakuCompactButton(
-                            label = "Manage Extensions",
-                            onClick = onOpenExtensions,
-                            primary = true
+                    item(key = "tr_search") {
+                        OtakuSearchField(
+                            value = troubleQuery,
+                            onValueChange = { troubleQuery = it },
+                            placeholder = "Search issues..."
                         )
+                    }
+                    item(key = "tr_filters") {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TroubleshootingFilter.entries.forEach { filter ->
+                                OtakuFilterPill(
+                                    label = filter.label,
+                                    selected = activeTroubleFilter == filter,
+                                    onClick = {
+                                        selectedTroubleFilterName = filter.name
+                                        if (expandedTroubleId != null) {
+                                            val stillVisible = HelpCenterCatalog
+                                                .filterTroubleshooting(troubleQuery, filter)
+                                                .any { it.id == expandedTroubleId }
+                                            if (!stillVisible) {
+                                                expandedTroubleId = null
+                                                expandedWhyId = null
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    if (filteredTroubleIssues.isEmpty()) {
+                        item(key = "tr_empty") {
+                            OtakuEmptyState(
+                                title = "No matching issues",
+                                description = if (troubleQuery.isNotBlank()) {
+                                    "Try a different keyword or switch back to All categories."
+                                } else {
+                                    "No troubleshooting items found in this category."
+                                },
+                                icon = OtakuIcons.Search
+                            )
+                        }
+                    } else {
+                        val grouped = filteredTroubleIssues.groupBy { it.category }
+                        grouped.forEach { (category, issues) ->
+                            item(key = "tr_cat_${category.name}") {
+                                Text(
+                                    text = category.title,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OtakuColors.TextMuted,
+                                    modifier = Modifier.padding(start = OtakuMetrics.Space4, top = OtakuMetrics.Space4)
+                                )
+                            }
+                            issues.forEach { issue ->
+                                item(key = "tr_${issue.id}") {
+                                    val expanded = expandedTroubleId == issue.id
+                                    val whyExpanded = expandedWhyId == issue.id
+                                    val resolvedSteps = remember(issue) { issue.resolvedSteps() }
+
+                                    Surface(
+                                        color = OtakuColors.Surface,
+                                        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                                        border = BorderStroke(
+                                            0.7.dp,
+                                            if (expanded) OtakuColors.BorderStrong else OtakuColors.Border
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(OtakuMetrics.CardRadius))
+                                            .clickable {
+                                                if (expanded) {
+                                                    expandedTroubleId = null
+                                                    expandedWhyId = null
+                                                } else {
+                                                    expandedTroubleId = issue.id
+                                                    expandedWhyId = null
+                                                }
+                                            }
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(14.dp),
+                                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            ) {
+                                                Box(
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .clip(RoundedCornerShape(10.dp))
+                                                        .background(OtakuColors.SurfaceElevated),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    Icon(
+                                                        imageVector = when (issue.icon) {
+                                                            TroubleshootingIcon.EXTENSIONS -> OtakuIcons.Extensions
+                                                            TroubleshootingIcon.SEARCH -> OtakuIcons.Search
+                                                            TroubleshootingIcon.PLAY -> OtakuIcons.Play
+                                                            TroubleshootingIcon.SUBTITLES -> OtakuIcons.Subtitles
+                                                            TroubleshootingIcon.VOLUME -> OtakuIcons.VolumeUp
+                                                            TroubleshootingIcon.DOWNLOAD -> OtakuIcons.Download
+                                                            TroubleshootingIcon.LIBRARY -> OtakuIcons.Library
+                                                            TroubleshootingIcon.SETTINGS -> OtakuIcons.Settings
+                                                            TroubleshootingIcon.BELL -> OtakuIcons.Bell
+                                                            TroubleshootingIcon.UPDATE -> OtakuIcons.Refresh
+                                                        },
+                                                        contentDescription = null,
+                                                        tint = OtakuColors.TextPrimary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                }
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = issue.title,
+                                                        style = MaterialTheme.typography.titleSmall,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = OtakuColors.TextPrimary,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    Text(
+                                                        text = issue.summary,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = OtakuColors.TextMuted,
+                                                        maxLines = if (expanded) 2 else 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = if (expanded) OtakuIcons.ChevronUp else OtakuIcons.ChevronDown,
+                                                    contentDescription = if (expanded) "Collapse ${issue.title}" else "Expand ${issue.title}",
+                                                    tint = OtakuColors.TextMuted,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+
+                                            AnimatedVisibility(
+                                                visible = expanded,
+                                                enter = expandVertically(animationSpec = tween(180)) + fadeIn(animationSpec = tween(140)),
+                                                exit = shrinkVertically(animationSpec = tween(150)) + fadeOut(animationSpec = tween(110))
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                                                ) {
+                                                    HorizontalDivider(
+                                                        color = OtakuColors.Border.copy(alpha = 0.7f),
+                                                        thickness = 0.6.dp
+                                                    )
+
+                                                    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                                                        Text(
+                                                            text = "What happened?",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = OtakuColors.TextPrimary
+                                                        )
+                                                        Text(
+                                                            text = issue.explanation,
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = OtakuColors.TextSecondary
+                                                        )
+                                                    }
+
+                                                    HorizontalDivider(
+                                                        color = OtakuColors.Border.copy(alpha = 0.55f),
+                                                        thickness = 0.6.dp
+                                                    )
+
+                                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                                        Text(
+                                                            text = "Try these fixes",
+                                                            style = MaterialTheme.typography.labelMedium,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = OtakuColors.TextPrimary
+                                                        )
+                                                        resolvedSteps.forEachIndexed { idx, step ->
+                                                            Row(
+                                                                modifier = Modifier.fillMaxWidth(),
+                                                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                                                verticalAlignment = Alignment.Top
+                                                            ) {
+                                                                Box(
+                                                                    modifier = Modifier
+                                                                        .padding(top = 1.dp)
+                                                                        .size(22.dp)
+                                                                        .clip(CircleShape)
+                                                                        .background(OtakuColors.SurfaceElevated)
+                                                                        .border(0.7.dp, OtakuColors.BorderStrong, CircleShape),
+                                                                    contentAlignment = Alignment.Center
+                                                                ) {
+                                                                    Text(
+                                                                        text = "${idx + 1}",
+                                                                        style = MaterialTheme.typography.labelSmall,
+                                                                        fontWeight = FontWeight.SemiBold,
+                                                                        color = OtakuColors.TextPrimary
+                                                                    )
+                                                                }
+                                                                Column(
+                                                                    modifier = Modifier.weight(1f),
+                                                                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                                                                ) {
+                                                                    Text(
+                                                                        text = step.title,
+                                                                        style = MaterialTheme.typography.labelLarge,
+                                                                        fontWeight = FontWeight.Medium,
+                                                                        color = OtakuColors.TextPrimary
+                                                                    )
+                                                                    if (step.detail.isNotBlank()) {
+                                                                        Text(
+                                                                            text = step.detail,
+                                                                            style = MaterialTheme.typography.labelSmall,
+                                                                            color = OtakuColors.TextSecondary
+                                                                        )
+                                                                    }
+                                                                }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    if (!issue.whyThisHappens.isNullOrBlank()) {
+                                                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                                            Row(
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .heightIn(min = 38.dp)
+                                                                    .clip(RoundedCornerShape(10.dp))
+                                                                    .clickable {
+                                                                        expandedWhyId = if (whyExpanded) null else issue.id
+                                                                    }
+                                                                    .padding(horizontal = 4.dp, vertical = 6.dp),
+                                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                                verticalAlignment = Alignment.CenterVertically
+                                                            ) {
+                                                                Text(
+                                                                    text = "Why this happens",
+                                                                    style = MaterialTheme.typography.labelMedium,
+                                                                    color = OtakuColors.TextSecondary
+                                                                )
+                                                                Icon(
+                                                                    imageVector = if (whyExpanded) OtakuIcons.ChevronUp else OtakuIcons.ChevronDown,
+                                                                    contentDescription = if (whyExpanded) "Hide technical details" else "Show technical details",
+                                                                    tint = OtakuColors.TextMuted,
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+                                                            AnimatedVisibility(visible = whyExpanded) {
+                                                                Text(
+                                                                    text = issue.whyThisHappens,
+                                                                    style = MaterialTheme.typography.labelSmall,
+                                                                    color = OtakuColors.TextMuted,
+                                                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+
+                                                    OtakuCompactButton(
+                                                        label = issue.actionLabel,
+                                                        onClick = {
+                                                            when (issue.action) {
+                                                                TroubleshootingAction.OPEN_EXTENSIONS -> onOpenExtensions()
+                                                                TroubleshootingAction.OPEN_SEARCH -> onOpenSearch()
+                                                                TroubleshootingAction.OPEN_DOWNLOADS -> onOpenDownloads()
+                                                                TroubleshootingAction.OPEN_SUBTITLE_SETTINGS -> onOpenSubtitleSettings()
+                                                                TroubleshootingAction.OPEN_LIBRARY -> onOpenLibrary()
+                                                                TroubleshootingAction.OPEN_SETTINGS -> onOpenSettings()
+                                                                TroubleshootingAction.OPEN_UPDATES -> onOpenUpdates()
+                                                            }
+                                                        },
+                                                        primary = true
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -627,6 +1171,246 @@ fun HelpGuideScreen(
             item { Spacer(Modifier.height(OtakuMetrics.Space16)) }
         }
     }
+}
+
+@Composable
+private fun HelpCenterTile(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = OtakuColors.Surface,
+        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+        border = BorderStroke(0.7.dp, OtakuColors.Border),
+        modifier = modifier
+            .clip(RoundedCornerShape(OtakuMetrics.CardRadius))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = OtakuColors.TextPrimary,
+                modifier = Modifier.size(20.dp)
+            )
+            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OtakuColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OtakuColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun VisualGuideStepCard(
+    stepLabel: String,
+    icon: ImageVector,
+    title: String,
+    description: String,
+    actionLabel: String,
+    onAction: () -> Unit,
+    statusNote: String? = null,
+    isReady: Boolean = false,
+    preview: (@Composable () -> Unit)? = null
+) {
+    Surface(
+        color = OtakuColors.Surface,
+        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+        border = BorderStroke(0.7.dp, OtakuColors.Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(OtakuColors.SurfaceElevated),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = OtakuColors.TextPrimary,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                    Text(
+                        text = stepLabel,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OtakuColors.TextMuted
+                    )
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OtakuColors.TextPrimary
+                    )
+                }
+                if (isReady) {
+                    OtakuBadge(
+                        label = "Ready",
+                        color = OtakuColors.TextPrimary,
+                        background = OtakuColors.SurfaceHighlight
+                    )
+                }
+            }
+            Text(
+                text = description,
+                style = MaterialTheme.typography.bodySmall,
+                color = OtakuColors.TextSecondary
+            )
+            if (!statusNote.isNullOrBlank()) {
+                Text(
+                    text = statusNote,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OtakuColors.TextMuted
+                )
+            }
+            if (preview != null) {
+                preview()
+            }
+            OtakuCompactButton(
+                label = actionLabel,
+                onClick = onAction,
+                primary = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniGuideTag(
+    label: String,
+    detail: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = OtakuColors.SurfaceElevated,
+        shape = RoundedCornerShape(10.dp),
+        border = BorderStroke(0.6.dp, OtakuColors.Border),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(1.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = OtakuColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = androidx.compose.ui.unit.TextUnit(10f, androidx.compose.ui.unit.TextUnitType.Sp)
+                ),
+                color = OtakuColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun MiniFlowPill(
+    label: String,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = OtakuColors.SurfaceElevated,
+        shape = RoundedCornerShape(8.dp),
+        border = BorderStroke(0.6.dp, OtakuColors.Border),
+        modifier = modifier
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelSmall.copy(
+                    fontSize = androidx.compose.ui.unit.TextUnit(9.5f, androidx.compose.ui.unit.TextUnitType.Sp)
+                ),
+                fontWeight = FontWeight.Medium,
+                color = OtakuColors.TextPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun StatusFlowRow(
+    icon: ImageVector,
+    title: String,
+    description: String
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(RoundedCornerShape(10.dp))
+                .background(OtakuColors.SurfaceElevated),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = OtakuColors.TextPrimary,
+                modifier = Modifier.size(18.dp)
+            )
+        }
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall, color = OtakuColors.TextPrimary)
+            Text(text = description, style = MaterialTheme.typography.labelSmall, color = OtakuColors.TextSecondary)
+        }
+    }
+}
+
+@Composable
+private fun FlowConnector() {
+    Box(
+        modifier = Modifier
+            .padding(start = 16.dp)
+            .size(width = 2.dp, height = 10.dp)
+            .background(OtakuColors.BorderStrong)
+    )
 }
 
 @Composable

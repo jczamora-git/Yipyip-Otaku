@@ -18,8 +18,10 @@ class Phase2InterfaceAndDataTest {
     fun `home sorting moves items cleanly and preserves list immutability`() {
         val original = HomeSectionId.DEFAULT_ORDER
         val moved = HomeSectionOrdering.moveItem(original, 0, 2)
-        assertEquals(HomeSectionId.CONTINUE_WATCHING, original[0])
-        assertEquals(HomeSectionId.CONTINUE_WATCHING, moved[2])
+        assertEquals(HomeSectionId.PINNED, original[0])
+        assertEquals(HomeSectionId.CONTINUE_WATCHING, original[1])
+        assertEquals(HomeSectionId.PINNED, moved[2])
+        assertEquals(HomeSectionId.CONTINUE_WATCHING, moved[0])
         assertEquals(original.size, moved.size)
         assertFalse(HomeSectionOrdering.isDefault(moved))
         assertTrue(HomeSectionOrdering.isDefault(original))
@@ -28,6 +30,7 @@ class Phase2InterfaceAndDataTest {
     @Test
     fun `persisted home order round trips and ignores invalid or duplicate ids`() {
         val custom = listOf(
+            HomeSectionId.PINNED,
             HomeSectionId.EXPLORE,
             HomeSectionId.TOP_RATED,
             HomeSectionId.BECAUSE_YOU_WATCHED,
@@ -39,7 +42,7 @@ class Phase2InterfaceAndDataTest {
         val raw = HomeSectionOrdering.serialize(custom)
         assertEquals(custom, HomeSectionOrdering.deserialize(raw))
 
-        // Legacy v1.1 Phase 2 saved order (before For You / Because You Watched were added)
+        // Legacy v1.1/v1.2 saved order (before Pinned, For You, and Because You Watched were added)
         // must preserve its saved positions and safely append newly introduced sections.
         val legacyCustom = listOf(
             HomeSectionId.EXPLORE,
@@ -50,6 +53,7 @@ class Phase2InterfaceAndDataTest {
         )
         val legacyRaw = HomeSectionOrdering.serialize(legacyCustom)
         val expectedUpgraded = legacyCustom + listOf(
+            HomeSectionId.PINNED,
             HomeSectionId.FOR_YOU,
             HomeSectionId.BECAUSE_YOU_WATCHED
         )
@@ -96,8 +100,11 @@ class Phase2InterfaceAndDataTest {
         val thresholdHits = SettingsSearchIndex.search("90%", developerModeEnabled = false)
         assertTrue(thresholdHits.any { it.destination == SettingsDestination.COMPLETION_THRESHOLD })
 
+        val sourceHits = SettingsSearchIndex.search("streaming source", developerModeEnabled = false)
+        assertTrue(sourceHits.any { it.destination == SettingsDestination.PREFERRED_STREAMING_SOURCE })
+
         val restoreHits = SettingsSearchIndex.search("restore approved", developerModeEnabled = false)
-        assertTrue(restoreHits.any { it.destination == SettingsDestination.RESTORE_EXTENSIONS })
+        assertTrue(restoreHits.none { it.destination == SettingsDestination.RESTORE_EXTENSIONS })
 
         val noHits = SettingsSearchIndex.search("xyzzynonexistent123", developerModeEnabled = false)
         assertTrue(noHits.isEmpty())
@@ -114,8 +121,29 @@ class Phase2InterfaceAndDataTest {
 
     @Test
     fun `all settings destinations are mapped in search index`() {
+        val movedOutsideAppSettings = setOf(
+            SettingsDestination.MANAGE_EXTENSIONS,
+            SettingsDestination.RESTORE_EXTENSIONS,
+            SettingsDestination.SOURCE_TROUBLESHOOTING,
+            SettingsDestination.MANAGE_LIBRARY,
+            SettingsDestination.DOWNLOAD_STORAGE_USAGE,
+            SettingsDestination.CLEAR_SEARCH_HISTORY,
+            SettingsDestination.CLEAR_WATCH_HISTORY,
+            SettingsDestination.CLEAR_METADATA_CACHE,
+            SettingsDestination.AUTO_CHECK_UPDATES,
+            SettingsDestination.CHECK_UPDATES,
+            SettingsDestination.INSTALLED_VERSION,
+            SettingsDestination.HELP_GETTING_STARTED,
+            SettingsDestination.HELP_PLAYER_GESTURES,
+            SettingsDestination.HELP_EXTENSION_SETUP,
+            SettingsDestination.HELP_TROUBLESHOOTING,
+            SettingsDestination.SHOW_ONBOARDING,
+            SettingsDestination.WHATS_NEW,
+            SettingsDestination.ABOUT
+        )
         val indexed = SettingsSearchIndex.ENTRIES.map { it.destination }.toSet()
-        assertEquals(SettingsDestination.entries.toSet(), indexed)
+        val expectedActive = SettingsDestination.entries.toSet() - movedOutsideAppSettings
+        assertEquals(expectedActive, indexed)
     }
 
     @Test

@@ -190,7 +190,8 @@ fun CollectionDetailsScreen(
     onOpenAnime: (CustomCollectionItem) -> Unit,
     onRemoveAnime: (animeKey: String) -> Unit,
     onRename: (name: String, description: String) -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onShareCollection: () -> Unit = {}
 ) {
     var showMenuSheet by remember { mutableStateOf(false) }
     var showRenameModal by remember { mutableStateOf(false) }
@@ -213,15 +214,31 @@ fun CollectionDetailsScreen(
             },
             onBack = onBack,
             trailing = {
-                OtakuIconButton(
-                    onClick = { showMenuSheet = true },
-                    icon = OtakuIcons.MoreVertical,
-                    contentDescription = "Collection options",
-                    tint = OtakuColors.TextPrimary,
-                    visualSize = 36.dp,
-                    touchTargetSize = 44.dp,
-                    iconSize = 20.dp
-                )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (collection.items.isNotEmpty()) {
+                        OtakuIconButton(
+                            onClick = onShareCollection,
+                            icon = OtakuIcons.Share,
+                            contentDescription = "Share collection",
+                            tint = OtakuColors.TextPrimary,
+                            visualSize = 36.dp,
+                            touchTargetSize = 44.dp,
+                            iconSize = 19.dp
+                        )
+                    }
+                    OtakuIconButton(
+                        onClick = { showMenuSheet = true },
+                        icon = OtakuIcons.MoreVertical,
+                        contentDescription = "Collection options",
+                        tint = OtakuColors.TextPrimary,
+                        visualSize = 36.dp,
+                        touchTargetSize = 44.dp,
+                        iconSize = 20.dp
+                    )
+                }
             }
         )
 

@@ -5,6 +5,7 @@ import com.jeiziproductions.yipyip.otaku.core.library.AnimeViewingStats
 import com.jeiziproductions.yipyip.otaku.core.library.LibraryStatus
 import com.jeiziproductions.yipyip.otaku.core.library.SavedAnimeEntry
 import com.jeiziproductions.yipyip.otaku.core.library.ViewingStats
+import com.jeiziproductions.yipyip.otaku.core.recommendations.BecauseYouWatchedPagination
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationEngine
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationPreferences
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationSnapshot
@@ -263,5 +264,69 @@ class Phase3RecommendationsTest {
         assertTrue(prefs.personalizedEnabled)
         assertTrue(prefs.surpriseEnabled)
         assertEquals(0L, prefs.lastSurpriseShownAtMs)
+    }
+
+    @Test
+    fun `multiple eligible watched anchors generate more than three groups without permanent cap`() {
+        val anchors = (1..5).map { idx ->
+            media(idx, "Anchor $idx", listOf("Action", "Fantasy"), score = 80)
+        }
+        val candidates = (101..110).map { idx ->
+            media(idx, "Candidate $idx", listOf("Action", "Fantasy"), score = 82)
+        }
+        val savedList = anchors.map { a -> saved(a.id, a.displayTitle, LibraryStatus.COMPLETED) }
+
+        val feed = RecommendationEngine.generate(
+            candidatePool = anchors + candidates,
+            savedAnime = savedList,
+            stats = ViewingStats(uniqueEpisodesWatched = 20, completedAnimeCount = 5),
+            interested = emptyMap(),
+            rejected = emptyMap()
+        )
+        assertEquals(5, feed.becauseYouWatched.size)
+        val pagedInitial = BecauseYouWatchedPagination.slice(feed.becauseYouWatched, BecauseYouWatchedPagination.INITIAL_PAGE_SIZE)
+        assertEquals(4, pagedInitial.size)
+        val pagedNext = BecauseYouWatchedPagination.slice(feed.becauseYouWatched, BecauseYouWatchedPagination.INITIAL_PAGE_SIZE + BecauseYouWatchedPagination.PAGE_STEP)
+        assertEquals(5, pagedNext.size)
+    }
+
+    @Test
+    fun `hidden source group excludes only that anchor without hiding individual recs`() {
+        val anchorA = media(1, "Anchor A", listOf("Action", "Adventure"))
+        val anchorB = media(2, "Anchor B", listOf("Action", "Adventure"))
+        val rec = media(201, "Shared Pick", listOf("Action", "Adventure"), score = 85)
+
+        val feed = RecommendationEngine.generate(
+            candidatePool = listOf(anchorA, anchorB, rec),
+            savedAnime = listOf(
+                saved(1, "Anchor A", LibraryStatus.COMPLETED),
+                saved(2, "Anchor B", LibraryStatus.COMPLETED)
+            ),
+            stats = ViewingStats(uniqueEpisodesWatched = 10, completedAnimeCount = 2),
+            interested = emptyMap(),
+            rejected = emptyMap(),
+            hiddenGroupSourceIds = setOf(1)
+        )
+        assertEquals(listOf(2), feed.becauseYouWatched.mapNotNull { it.anchorAniListId })
+        assertTrue(feed.becauseYouWatched.first().items.any { it.media.id == 201 })
+        assertTrue(feed.forYou.any { it.media.id == 201 })
+    }
+
+    @Test
+    fun `disabling personalized recommendations returns empty feed`() {
+        val anchor = media(1, "Anchor", listOf("Action"))
+        val rec = media(101, "Pick", listOf("Action"), score = 85)
+
+        val feed = RecommendationEngine.generate(
+            candidatePool = listOf(anchor, rec),
+            savedAnime = listOf(saved(1, "Anchor", LibraryStatus.COMPLETED)),
+            stats = ViewingStats(uniqueEpisodesWatched = 12, completedAnimeCount = 1),
+            interested = emptyMap(),
+            rejected = emptyMap(),
+            personalizedEnabled = false
+        )
+        assertFalse(feed.hasSufficientActivity)
+        assertTrue(feed.forYou.isEmpty())
+        assertTrue(feed.becauseYouWatched.isEmpty())
     }
 }

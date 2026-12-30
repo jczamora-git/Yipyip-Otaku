@@ -12,7 +12,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,8 +36,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.launch
 import androidx.lifecycle.Lifecycle
@@ -36,12 +49,16 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.jeiziproductions.yipyip.otaku.core.library.CustomCollectionLogic
 import com.jeiziproductions.yipyip.otaku.core.onboarding.OnboardingLogic
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationItem
 import com.jeiziproductions.yipyip.otaku.core.recommendations.SurpriseRecommendationPolicy
 import com.jeiziproductions.yipyip.otaku.core.reminders.WatchlistReminderConstants
 import com.jeiziproductions.yipyip.otaku.core.reminders.WatchlistReminderScheduler
+import com.jeiziproductions.yipyip.otaku.core.share.ShareAnimeItem
+import com.jeiziproductions.yipyip.otaku.core.share.ShelfSourceType
 import com.jeiziproductions.yipyip.otaku.core.update.UpdatePreferencesStore
+import com.jeiziproductions.yipyip.otaku.core.update.UpdateReminderNotifier
 import com.jeiziproductions.yipyip.otaku.core.update.UpdateRepository
 import com.jeiziproductions.yipyip.otaku.core.update.UpdateState
 import com.jeiziproductions.yipyip.otaku.core.update.UpdateViewModel
@@ -49,6 +66,7 @@ import com.jeiziproductions.yipyip.otaku.ui.app.OtakuOverlay
 import com.jeiziproductions.yipyip.otaku.ui.app.OtakuViewModel
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuBottomNavBar
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPageHeader
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuStartupSplashOverlay
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuTab
 import com.jeiziproductions.yipyip.otaku.ui.diagnostic.DiagnosticScreen
 import com.jeiziproductions.yipyip.otaku.ui.diagnostic.DiagnosticViewModel
@@ -78,12 +96,17 @@ import com.jeiziproductions.yipyip.otaku.ui.screens.UpdateBottomSheet
 import com.jeiziproductions.yipyip.otaku.ui.screens.WatchlistRemindersScreen
 import com.jeiziproductions.yipyip.otaku.ui.screens.WhatsNewSheet
 import com.jeiziproductions.yipyip.otaku.ui.screens.YipyipScreen
+import com.jeiziproductions.yipyip.otaku.ui.share.MyAnimeShelfSheet
+import com.jeiziproductions.yipyip.otaku.ui.share.SingleAnimeShareSheet
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMotion
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuTheme
+import com.jeiziproductions.yipyip.otaku.ui.theme.rememberReducedMotionEnabled
 import kotlinx.coroutines.flow.MutableStateFlow
 
 class MainActivity : ComponentActivity() {
     private val pendingReminderLink = MutableStateFlow<Pair<String?, Int?>?>(null)
+    private val pendingOpenUpdate = MutableStateFlow(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
@@ -93,7 +116,11 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             OtakuTheme {
-                OtakuAppRoot(app = app, pendingReminderLink = pendingReminderLink)
+                OtakuAppRoot(
+                    app = app,
+                    pendingReminderLink = pendingReminderLink,
+                    pendingOpenUpdate = pendingOpenUpdate
+                )
             }
         }
     }
@@ -106,6 +133,10 @@ class MainActivity : ComponentActivity() {
 
     private fun captureReminderIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.getBooleanExtra(UpdateReminderNotifier.EXTRA_OPEN_UPDATE, false)) {
+            pendingOpenUpdate.value = true
+            intent.removeExtra(UpdateReminderNotifier.EXTRA_OPEN_UPDATE)
+        }
         val animeId = intent.getStringExtra(WatchlistReminderConstants.EXTRA_ANIME_ID)
         val anilistId = if (intent.hasExtra(WatchlistReminderConstants.EXTRA_ANILIST_ID)) {
             intent.getIntExtra(WatchlistReminderConstants.EXTRA_ANILIST_ID, 0).takeIf { it > 0 }
@@ -123,7 +154,8 @@ class MainActivity : ComponentActivity() {
 @Composable
 fun OtakuAppRoot(
     app: YipyipOtakuApplication,
-    pendingReminderLink: MutableStateFlow<Pair<String?, Int?>?> = remember { MutableStateFlow(null) }
+    pendingReminderLink: MutableStateFlow<Pair<String?, Int?>?> = remember { MutableStateFlow(null) },
+    pendingOpenUpdate: MutableStateFlow<Boolean> = remember { MutableStateFlow(false) }
 ) {
     val vm: OtakuViewModel = viewModel(
         factory = OtakuViewModel.Factory(
@@ -247,6 +279,14 @@ fun OtakuAppRoot(
         updateVm.performAutomaticCheckIfDue(app)
     }
 
+    val openUpdateRequest by pendingOpenUpdate.collectAsStateWithLifecycle()
+    LaunchedEffect(openUpdateRequest) {
+        if (openUpdateRequest) {
+            pendingOpenUpdate.value = false
+            updateVm.openUpdateSheet(app)
+        }
+    }
+
     val overlay = state.activeOverlay
     val hostActivity = LocalActivity.current
 
@@ -271,6 +311,23 @@ fun OtakuAppRoot(
     var isHomeScrolling by remember { mutableStateOf(false) }
     var surpriseAttemptedThisSession by remember { mutableStateOf(false) }
     var activeSurpriseItem by remember { mutableStateOf<RecommendationItem?>(null) }
+
+    // One-shot startup logo handoff: never replays after tab switch, player return, or recreation
+    val reducedMotion = rememberReducedMotionEnabled()
+    var hasPlayedStartupSplash by rememberSaveable { mutableStateOf(false) }
+    var homeLogoBounds by remember { mutableStateOf<Rect?>(null) }
+    val showStartupSplash = !hasPlayedStartupSplash &&
+        !reducedMotion &&
+        !showOnboarding &&
+        overlay == null &&
+        state.selectedTab == OtakuTab.HOME
+    val tabSaveableStateHolder = rememberSaveableStateHolder()
+
+    LaunchedEffect(overlay, state.selectedTab, showOnboarding, reducedMotion) {
+        if (!hasPlayedStartupSplash && (reducedMotion || showOnboarding || overlay != null || state.selectedTab != OtakuTab.HOME)) {
+            hasPlayedStartupSplash = true
+        }
+    }
 
     LaunchedEffect(overlay, state.selectedTab, state.showStreamPicker, updateState) {
         if (overlay == null && state.selectedTab == OtakuTab.HOME && !state.showStreamPicker) {
@@ -379,6 +436,8 @@ fun OtakuAppRoot(
             onSaveSubtitleOffset = vm::saveSubtitleOffset,
             onUpdateSubtitleAppearance = vm::updateSubtitleAppearance,
             onSelectEpisode = vm::playEpisodeDirect,
+            onPlaybackReady = vm::onPlaybackStartedSuccessfully,
+            onAttemptStreamFallback = vm::recoverFromPlaybackError,
             onRetryEpisode = vm::retryCurrentEpisode,
             onSwitchSource = vm::switchPlayerToSource,
             offlineDataSourceFactoryProvider = { headers ->
@@ -487,6 +546,7 @@ fun OtakuAppRoot(
     if (overlay == OtakuOverlay.CollectionDetailsRoute) {
         val activeCollection = state.customCollections.firstOrNull { it.id == state.selectedCollectionId }
         if (activeCollection != null) {
+            var showCollectionShareSheet by remember { mutableStateOf(false) }
             CollectionDetailsScreen(
                 collection = activeCollection,
                 onBack = { vm.navigateBack() },
@@ -501,8 +561,50 @@ fun OtakuAppRoot(
                 },
                 onDelete = {
                     vm.deleteCollection(activeCollection.id)
-                }
+                },
+                onShareCollection = { showCollectionShareSheet = true }
             )
+            if (showCollectionShareSheet) {
+                val favoriteItems = remember(state.savedAnime) {
+                    state.savedAnime.filter { it.isFavorite }.map { entry ->
+                        ShareAnimeItem(
+                            canonicalKey = CustomCollectionLogic.canonicalItemKey(
+                                anilistId = entry.anilistId,
+                                sourceId = entry.sourceId,
+                                animeId = entry.id
+                            ),
+                            anilistId = entry.anilistId,
+                            title = entry.title,
+                            posterUrl = entry.thumbnailUrl,
+                            format = entry.mediaType
+                        )
+                    }
+                }
+                val watchlistItems = remember(state.savedAnime) {
+                    state.savedAnime.filter { it.status != null }.map { entry ->
+                        ShareAnimeItem(
+                            canonicalKey = CustomCollectionLogic.canonicalItemKey(
+                                anilistId = entry.anilistId,
+                                sourceId = entry.sourceId,
+                                animeId = entry.id
+                            ),
+                            anilistId = entry.anilistId,
+                            title = entry.title,
+                            posterUrl = entry.thumbnailUrl,
+                            format = entry.mediaType
+                        )
+                    }
+                }
+                MyAnimeShelfSheet(
+                    favorites = favoriteItems,
+                    watchlist = watchlistItems,
+                    collections = state.customCollections,
+                    okHttpClient = app.okHttpClient,
+                    initialSource = ShelfSourceType.COLLECTION,
+                    initialCollectionId = activeCollection.id,
+                    onDismiss = { showCollectionShareSheet = false }
+                )
+            }
             return
         }
     }
@@ -512,6 +614,7 @@ fun OtakuAppRoot(
             category = state.selectedLibraryCategory,
             state = state,
             onBack = { vm.navigateBack() },
+            onSelectCategory = vm::openLibraryCategory,
             onOpenSaved = { entry ->
                 vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
             },
@@ -578,6 +681,8 @@ fun OtakuAppRoot(
             onSetSurpriseRecs = vm::setSurpriseRecommendationsEnabled,
             onUndoRejectedRec = vm::undoRecommendationNotForMe,
             onClearRecFeedback = vm::clearRecommendationFeedback,
+            onRestoreHiddenGroup = vm::restoreRecommendationGroup,
+            onOpenRecommendations = { vm.openRecommendations() },
             onSetReminderNotifications = toggleReminderNotifications,
             onSetReminderWatchingDays = vm::setReminderWatchingThresholdDays,
             onSetReminderPlanToWatchDays = vm::setReminderPlanToWatchThresholdDays,
@@ -586,7 +691,8 @@ fun OtakuAppRoot(
                 reopenedOnboardingStep = 0
                 reopenedOnboarding = true
             },
-            onShowWhatsNew = { showWhatsNewSheet = true }
+            onShowWhatsNew = { showWhatsNewSheet = true },
+            initialCategoryName = state.settingsInitialCategory
         )
         if (showWhatsNewSheet) {
             WhatsNewSheet(
@@ -613,7 +719,7 @@ fun OtakuAppRoot(
                 onInstallUpdate = { updateVm.installUpdate(app) },
                 onOpenUnknownSourcesSettings = { updateVm.openUnknownSourcesSettings(app) },
                 onRecheckPermission = { updateVm.recheckInstallPermissionAndProceed(app) },
-                onDismiss = updateVm::dismissSheet
+                onDismiss = { updateVm.dismissSheet(app) }
             )
         }
         return
@@ -651,6 +757,10 @@ fun OtakuAppRoot(
                     sourceId = record.sourceId
                 )
                 vm.openAnime(summary, sourceNameHint = record.sourceName)
+            },
+            onDiscoverAnime = {
+                vm.navigateBack()
+                vm.selectTab(OtakuTab.HOME)
             }
         )
         return
@@ -706,7 +816,10 @@ fun OtakuAppRoot(
             onOpenLibrary = { vm.selectTab(OtakuTab.LIBRARY) },
             onOpenHistoryEntry = { entry ->
                 vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
-            }
+            },
+            onClearSearchHistory = vm::clearSearchHistory,
+            onClearWatchHistory = vm::clearWatchHistory,
+            onClearMetadataCache = { app.aniListClient.clearCache() }
         )
         return
     }
@@ -720,12 +833,17 @@ fun OtakuAppRoot(
             interested = state.interestedRecommendations,
             savedAniListIds = savedAniListIds,
             initialTab = state.recommendationsInitialTab,
+            hiddenGroups = state.hiddenRecommendationGroups,
+            personalizedEnabled = state.recommendationPrefs.personalizedEnabled,
             onBack = { vm.navigateBack() },
             onOpenAniListAnime = vm::openAniListAnime,
             onMarkInterested = vm::markRecommendationInterested,
             onRemoveInterested = vm::removeRecommendationInterested,
             onMarkNotForMe = vm::markRecommendationNotForMe,
-            onSaveToWatchlist = vm::saveRecommendationToWatchlist
+            onSaveToWatchlist = vm::saveRecommendationToWatchlist,
+            onHideGroup = vm::hideRecommendationGroup,
+            onRestoreGroup = vm::restoreRecommendationGroup,
+            onOpenSourceAnime = vm::openRecommendationAnchorAnime
         )
         return
     }
@@ -745,10 +863,8 @@ fun OtakuAppRoot(
             onUnsnooze = vm::unsnoozeReminder,
             onDontRemind = vm::suppressReminder,
             onMarkOnHold = vm::markSavedAnimeOnHold,
-            onToggleNotifications = toggleReminderNotifications,
-            onSetWatchingThreshold = vm::setReminderWatchingThresholdDays,
-            onSetPlanToWatchThreshold = vm::setReminderPlanToWatchThresholdDays,
-            onClearSuppressed = vm::clearSuppressedReminders
+            onClearSuppressed = vm::clearSuppressedReminders,
+            onOpenReminderSettings = vm::openReminderSettings
         )
         return
     }
@@ -762,11 +878,43 @@ fun OtakuAppRoot(
         return
     }
 
+    if (overlay == OtakuOverlay.HelpCenterRoute) {
+        com.jeiziproductions.yipyip.otaku.ui.screens.HelpCenterScreen(
+            onOpenHelp = vm::openHelp,
+            onShowOnboarding = {
+                reopenedOnboardingStep = 0
+                reopenedOnboarding = true
+            },
+            onBack = { vm.navigateBack() }
+        )
+        return
+    }
+
     if (overlay is OtakuOverlay.HelpRoute) {
         HelpGuideScreen(
             topic = overlay.topic,
             onOpenExtensions = vm::openExtensions,
-            onBack = { vm.navigateBack() }
+            onBack = { vm.navigateBack() },
+            onOpenSearch = {
+                vm.navigateBack()
+                vm.selectTab(OtakuTab.SEARCH)
+            },
+            onOpenHome = {
+                vm.navigateBack()
+                vm.selectTab(OtakuTab.HOME)
+            },
+            onOpenLibrary = {
+                vm.selectTab(OtakuTab.LIBRARY)
+            },
+            onOpenPlayerGestures = {
+                vm.openHelp(com.jeiziproductions.yipyip.otaku.ui.screens.HelpTopic.PLAYER_GESTURES)
+            },
+            onOpenDownloads = vm::openDownloads,
+            onOpenSubtitleSettings = vm::openSubtitleSettings,
+            onOpenSettings = vm::openSettings,
+            onOpenUpdates = { updateVm.openUpdateSheet(app) },
+            activeExtensionCount = state.animeSources.size,
+            volumeBoostEnabled = state.playerPrefs.volumeBoostEnabled
         )
         return
     }
@@ -779,6 +927,7 @@ fun OtakuAppRoot(
         var downloadCandidates by remember { mutableStateOf<List<com.jeiziproductions.yipyip.otaku.core.model.StreamCandidate>>(emptyList()) }
         var isResolvingDownload by remember { mutableStateOf(false) }
         var downloadResolveError by remember { mutableStateOf<String?>(null) }
+        var showSingleShareSheet by remember { mutableStateOf(false) }
 
         AnimeDetailsScreen(
             state = state,
@@ -859,8 +1008,75 @@ fun OtakuAppRoot(
             onOpenExtensions = vm::openExtensionsFromDetails,
             onSelectStream = vm::startPlayback,
             onSetDefaultServer = vm::setPreferredServerHost,
-            onDismissStreamPicker = vm::dismissStreamPicker
+            onDismissStreamPicker = vm::dismissStreamPicker,
+            isPinned = state.currentAnime?.let { cur ->
+                val alId = state.animeDetails?.anilistId ?: state.currentAniListMedia?.id
+                val key = com.jeiziproductions.yipyip.otaku.core.library.PinnedAnimeLogic.canonicalKey(
+                    anilistId = alId,
+                    sourceId = cur.sourceId,
+                    animeId = cur.id
+                )
+                com.jeiziproductions.yipyip.otaku.core.library.PinnedAnimeLogic.isPinned(state.pinnedAnime, key)
+            } ?: false,
+            onTogglePin = {
+                val cur = state.currentAnime ?: return@AnimeDetailsScreen
+                val details = state.animeDetails
+                val alId = details?.anilistId ?: state.currentAniListMedia?.id
+                val key = com.jeiziproductions.yipyip.otaku.core.library.PinnedAnimeLogic.canonicalKey(
+                    anilistId = alId,
+                    sourceId = cur.sourceId,
+                    animeId = cur.id
+                )
+                vm.togglePinnedAnime(
+                    com.jeiziproductions.yipyip.otaku.core.library.PinnedAnimeEntry(
+                        canonicalKey = key,
+                        anilistId = alId,
+                        animeId = cur.id,
+                        animeUrl = cur.url,
+                        title = details?.title ?: cur.title,
+                        thumbnailUrl = details?.thumbnailUrl ?: cur.thumbnailUrl,
+                        sourceId = cur.sourceId,
+                        sourceName = state.currentSourceName.ifBlank { cur.sourceId },
+                        pinnedAtMs = System.currentTimeMillis()
+                    )
+                )
+            },
+            onShareAnime = { showSingleShareSheet = true }
         )
+
+        if (showSingleShareSheet) {
+            val cur = state.currentAnime
+            if (cur != null) {
+                val details = state.animeDetails
+                val media = state.currentAniListMedia
+                val shareItem = remember(cur, details, media) {
+                    val alId = details?.anilistId ?: media?.id
+                    val key = CustomCollectionLogic.canonicalItemKey(
+                        anilistId = alId,
+                        sourceId = cur.sourceId,
+                        animeId = cur.id
+                    )
+                    val scoreInt = media?.averageScore ?: details?.score?.let {
+                        if (it <= 10f) (it * 10f).toInt() else it.toInt()
+                    }
+                    ShareAnimeItem(
+                        canonicalKey = key,
+                        anilistId = alId,
+                        title = details?.title ?: cur.title,
+                        posterUrl = details?.thumbnailUrl ?: cur.thumbnailUrl ?: media?.coverImageUrl,
+                        genres = details?.genres?.takeIf { it.isNotEmpty() } ?: media?.genres.orEmpty(),
+                        seasonYear = details?.year ?: media?.seasonYear,
+                        averageScore = scoreInt,
+                        format = media?.format ?: details?.mediaType ?: cur.mediaType
+                    )
+                }
+                SingleAnimeShareSheet(
+                    anime = shareItem,
+                    okHttpClient = app.okHttpClient,
+                    onDismiss = { showSingleShareSheet = false }
+                )
+            }
+        }
 
         downloadTargetEpisode?.let { targetEp ->
             val currentSourceId = state.currentAnime?.sourceId.orEmpty()
@@ -924,44 +1140,105 @@ fun OtakuAppRoot(
         return
     }
 
-    Scaffold(
-        containerColor = OtakuColors.Background,
-        bottomBar = {
-            OtakuBottomNavBar(
-                selectedTab = state.selectedTab,
-                onSelectTab = vm::selectTab
-            )
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(bottom = innerPadding.calculateBottomPadding())
-        ) {
-            Crossfade(targetState = state.selectedTab, label = "otaku_tab_transition") { tab ->
-                when (tab) {
-                    OtakuTab.HOME -> HomeScreen(
-                        state = state,
-                        onOpenSearch = { vm.selectTab(OtakuTab.SEARCH) },
-                        onOpenLibrary = { _ -> vm.openLibraryCategory(LibraryCategory.HISTORY) },
-                        onOpenExtensions = vm::openExtensions,
-                        onResumeHistory = vm::resumeHistoryEntry,
-                        onOpenHistoryDetails = { entry ->
-                            vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
-                        },
-                        onOpenAniListAnime = vm::openAniListAnime,
-                        onOpenSeeAll = vm::openSeeAll,
-                        onOpenGenre = vm::openGenres,
-                        onOpenAiringCalendar = vm::openAiringCalendar,
-                        onRefreshDiscovery = vm::refreshDiscovery,
-                        onSaveHomeLayout = vm::saveHomeLayout,
-                        onOpenRecommendations = vm::openRecommendations,
-                        onScrollingChanged = { isHomeScrolling = it }
-                    )
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = OtakuColors.Background,
+            bottomBar = {
+                OtakuBottomNavBar(
+                    selectedTab = state.selectedTab,
+                    onSelectTab = vm::selectTab
+                )
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = innerPadding.calculateBottomPadding())
+            ) {
+                val tabDensity = LocalDensity.current
+                val enterOffsetPx = remember(tabDensity) {
+                    with(tabDensity) { OtakuMotion.TabSlideOffsetDp.dp.roundToPx() }
+                }
+                val exitOffsetPx = remember(tabDensity) {
+                    with(tabDensity) { OtakuMotion.TabExitSlideOffsetDp.dp.roundToPx() }
+                }
+                AnimatedContent(
+                    targetState = state.selectedTab,
+                    transitionSpec = {
+                        if (reducedMotion) {
+                            (EnterTransition.None togetherWith ExitTransition.None)
+                                .using(SizeTransform(clip = false))
+                        } else {
+                            val tabs = OtakuTab.entries
+                            val direction = if (tabs.indexOf(targetState) >= tabs.indexOf(initialState)) 1 else -1
+                            val enter = fadeIn(
+                                animationSpec = tween(
+                                    durationMillis = OtakuMotion.IncomingMs,
+                                    delayMillis = 40,
+                                    easing = OtakuMotion.EmphasizedDecelerate
+                                )
+                            ) + slideInHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = OtakuMotion.IncomingMs,
+                                    easing = OtakuMotion.EmphasizedDecelerate
+                                )
+                            ) { direction * enterOffsetPx }
+                            val exit = fadeOut(
+                                animationSpec = tween(
+                                    durationMillis = OtakuMotion.OutgoingMs,
+                                    easing = OtakuMotion.AccelerateEasing
+                                )
+                            ) + slideOutHorizontally(
+                                animationSpec = tween(
+                                    durationMillis = OtakuMotion.OutgoingMs,
+                                    easing = OtakuMotion.AccelerateEasing
+                                )
+                            ) { -direction * exitOffsetPx }
+                            (enter togetherWith exit).using(SizeTransform(clip = false))
+                        }
+                    },
+                    label = "otaku_tab_transition"
+                ) { tab ->
+                    tabSaveableStateHolder.SaveableStateProvider(key = tab.name) {
+                        when (tab) {
+                            OtakuTab.HOME -> HomeScreen(
+                                state = state,
+                                hideHeaderLogo = showStartupSplash,
+                                onHeaderLogoBounds = { homeLogoBounds = it },
+                                onOpenSearch = { vm.selectTab(OtakuTab.SEARCH) },
+                                onOpenLibrary = { _ -> vm.openLibraryCategory(LibraryCategory.HISTORY) },
+                                onOpenExtensions = vm::openExtensions,
+                                onResumeHistory = vm::resumeHistoryEntry,
+                                onOpenHistoryDetails = { entry ->
+                                    vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
+                                },
+                                onOpenAniListAnime = vm::openAniListAnime,
+                                onOpenSeeAll = vm::openSeeAll,
+                                onOpenGenre = vm::openGenres,
+                                onOpenAiringCalendar = vm::openAiringCalendar,
+                                onRefreshDiscovery = vm::refreshDiscovery,
+                                onSaveHomeLayout = vm::saveHomeLayout,
+                                onOpenRecommendations = vm::openRecommendations,
+                                onScrollingChanged = { isHomeScrolling = it },
+                                onDismissContinueWatching = vm::dismissFromContinueWatching,
+                                onUndoDismissContinueWatching = vm::restoreToContinueWatching,
+                                onOpenPinnedAnime = { entry ->
+                                    vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
+                                },
+                                onUnpinAnime = vm::unpinAnime
+                            )
                     OtakuTab.SEARCH -> SearchScreen(
                         state = state,
                         onQueryChange = vm::updateSearchQuery,
                         onSearch = vm::runSearch,
+                        onShuffle = vm::shuffleAnime,
+                        onExitShuffle = vm::exitShuffleMode,
+                        onApplyFilters = vm::applySearchFilters,
+                        onClearFilters = vm::clearSearchFilters,
+                        onOpenFilters = vm::ensureFilterMetadataLoaded,
+                        onLoadCatalog = { vm.loadAniListCatalog(reset = true) },
+                        onLoadMoreCatalog = { vm.loadAniListCatalog(reset = false) },
+                        onOpenAniListAnime = vm::openAniListAnime,
                         onOpenBrowseGroup = vm::openBrowseForProvider,
                         onOpenAnime = { anime, sourceName -> vm.openAnime(anime, sourceNameHint = sourceName) },
                         onRemoveHistoryItem = vm::removeSearchHistoryItem,
@@ -971,6 +1248,7 @@ fun OtakuAppRoot(
                     OtakuTab.LIBRARY -> {
                         val libDlRecords by app.downloadStore.records.collectAsStateWithLifecycle()
                         val libDlStats = remember(libDlRecords) { app.downloadManager.getStats() }
+                        var showLibraryShareSheet by remember { mutableStateOf(false) }
                         LibraryScreen(
                             state = state,
                             onOpenSearch = { vm.selectTab(OtakuTab.SEARCH) },
@@ -983,22 +1261,183 @@ fun OtakuAppRoot(
                             },
                             onOpenCollection = { col -> vm.openCollection(col.id) },
                             onCreateCollection = { name, desc -> vm.createCollection(name, desc) },
+                            onOpenInterestedAll = {
+                                vm.openRecommendations(com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab.INTERESTED)
+                            },
+                            onOpenAniListAnime = vm::openAniListAnime,
                             downloadCompletedCount = libDlStats.completedCount,
                             downloadActiveCount = libDlStats.activeCount,
-                            onOpenDownloads = vm::openDownloads
+                            downloadTotalBytes = libDlStats.totalDownloadedBytes,
+                            onOpenDownloads = vm::openDownloads,
+                            onShareLibrary = { showLibraryShareSheet = true }
                         )
+                        if (showLibraryShareSheet) {
+                            val favoriteItems = remember(state.savedAnime) {
+                                state.savedAnime.filter { it.isFavorite }.map { entry ->
+                                    ShareAnimeItem(
+                                        canonicalKey = CustomCollectionLogic.canonicalItemKey(
+                                            anilistId = entry.anilistId,
+                                            sourceId = entry.sourceId,
+                                            animeId = entry.id
+                                        ),
+                                        anilistId = entry.anilistId,
+                                        title = entry.title,
+                                        posterUrl = entry.thumbnailUrl,
+                                        format = entry.mediaType
+                                    )
+                                }
+                            }
+                            val watchlistItems = remember(state.savedAnime) {
+                                state.savedAnime.filter { it.status != null }.map { entry ->
+                                    ShareAnimeItem(
+                                        canonicalKey = CustomCollectionLogic.canonicalItemKey(
+                                            anilistId = entry.anilistId,
+                                            sourceId = entry.sourceId,
+                                            animeId = entry.id
+                                        ),
+                                        anilistId = entry.anilistId,
+                                        title = entry.title,
+                                        posterUrl = entry.thumbnailUrl,
+                                        format = entry.mediaType
+                                    )
+                                }
+                            }
+                            MyAnimeShelfSheet(
+                                favorites = favoriteItems,
+                                watchlist = watchlistItems,
+                                collections = state.customCollections,
+                                okHttpClient = app.okHttpClient,
+                                initialSource = ShelfSourceType.FAVORITES,
+                                onDismiss = { showLibraryShareSheet = false }
+                            )
+                        }
                     }
-                    OtakuTab.YIPYIP -> YipyipScreen(
-                        state = state,
-                        hasUpdateAvailable = hasUpdateAvailable,
-                        onOpenExtensions = vm::openExtensions,
-                        onOpenData = vm::openData,
-                        onOpenUpdates = { updateVm.openUpdateSheet(app) },
-                        onOpenAbout = vm::openAbout,
-                        onOpenSettings = vm::openSettings
-                    )
+                    OtakuTab.YIPYIP -> {
+                        var showQuickSourcePicker by remember { mutableStateOf(false) }
+                        var showQuickSubtitleSheet by remember { mutableStateOf(false) }
+                        var showQuickSubtitleLangPicker by remember { mutableStateOf(false) }
+                        var showQuickRecsSheet by remember { mutableStateOf(false) }
+
+                        YipyipScreen(
+                            state = state,
+                            hasUpdateAvailable = hasUpdateAvailable,
+                            onOpenExtensions = vm::openExtensions,
+                            onOpenData = vm::openData,
+                            onOpenUpdates = { updateVm.openUpdateSheet(app) },
+                            onOpenAbout = vm::openAbout,
+                            onOpenSettings = vm::openSettings,
+                            onOpenHelpCenter = vm::openHelpCenter,
+                            onOpenSourceQuickPicker = { showQuickSourcePicker = true },
+                            onOpenSubtitleQuickSheet = { showQuickSubtitleSheet = true },
+                            onOpenRecommendationsQuickSheet = { showQuickRecsSheet = true },
+                            onOpenWatchlistReminders = vm::openReminderSettings
+                        )
+
+                        if (showQuickSourcePicker) {
+                            com.jeiziproductions.yipyip.otaku.ui.screens.PreferredStreamingSourcePickerSheet(
+                                selectedSourceId = state.playerPrefs.preferredStreamingSourceId,
+                                sources = state.animeSources,
+                                onSelectSource = { sourceId ->
+                                    vm.updatePlayerPreferences(
+                                        state.playerPrefs.copy(preferredStreamingSourceId = sourceId)
+                                    )
+                                    showQuickSourcePicker = false
+                                },
+                                onDismiss = { showQuickSourcePicker = false }
+                            )
+                        }
+
+                        if (showQuickSubtitleSheet) {
+                            com.jeiziproductions.yipyip.otaku.ui.screens.SubtitleSettingsSheet(
+                                selectedLanguageCode = state.playerPrefs.preferredSubtitleLanguage,
+                                onOpenLanguagePicker = {
+                                    showQuickSubtitleSheet = false
+                                    showQuickSubtitleLangPicker = true
+                                },
+                                onOpenAppearanceSettings = {
+                                    showQuickSubtitleSheet = false
+                                    vm.openSubtitleSettings()
+                                },
+                                onDismiss = { showQuickSubtitleSheet = false }
+                            )
+                        }
+
+                        if (showQuickSubtitleLangPicker) {
+                            com.jeiziproductions.yipyip.otaku.ui.screens.SubtitleLanguagePickerSheet(
+                                selectedLanguageCode = state.playerPrefs.preferredSubtitleLanguage,
+                                onSelectLanguage = { code ->
+                                    vm.updatePlayerPreferences(
+                                        state.playerPrefs.copy(preferredSubtitleLanguage = code)
+                                    )
+                                    showQuickSubtitleLangPicker = false
+                                },
+                                onDismiss = { showQuickSubtitleLangPicker = false }
+                            )
+                        }
+
+                        if (showQuickRecsSheet) {
+                            com.jeiziproductions.yipyip.otaku.ui.components.OtakuAdaptiveModal(
+                                title = "Recommendations",
+                                subtitle = "Preferences & feedback",
+                                onDismiss = { showQuickRecsSheet = false }
+                            ) {
+                                androidx.compose.foundation.layout.Column(
+                                    modifier = androidx.compose.ui.Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                                    verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)
+                                ) {
+                                    com.jeiziproductions.yipyip.otaku.ui.components.OtakuSelectionRow(
+                                        title = "Personalized Recommendations",
+                                        subtitle = "For You and Because You Watched on Home",
+                                        selected = state.recommendationPrefs.personalizedEnabled,
+                                        onClick = {
+                                            vm.setPersonalizedRecommendationsEnabled(!state.recommendationPrefs.personalizedEnabled)
+                                        }
+                                    )
+                                    com.jeiziproductions.yipyip.otaku.ui.components.OtakuSelectionRow(
+                                        title = "Surprise Recommendations",
+                                        subtitle = "Occasional suggestion when idle on Home",
+                                        selected = state.recommendationPrefs.surpriseEnabled,
+                                        onClick = {
+                                            vm.setSurpriseRecommendationsEnabled(!state.recommendationPrefs.surpriseEnabled)
+                                        }
+                                    )
+                                    com.jeiziproductions.yipyip.otaku.ui.components.OtakuSelectionRow(
+                                        title = "Open For You",
+                                        subtitle = "View personalized suggestions",
+                                        selected = false,
+                                        onClick = {
+                                            showQuickRecsSheet = false
+                                            vm.openRecommendations(com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab.FOR_YOU)
+                                        }
+                                    )
+                                    if (state.interestedRecommendations.isNotEmpty()) {
+                                        com.jeiziproductions.yipyip.otaku.ui.components.OtakuSelectionRow(
+                                            title = "Interested (${state.interestedRecommendations.size})",
+                                            subtitle = "Review saved recommendation picks",
+                                            selected = false,
+                                            onClick = {
+                                                showQuickRecsSheet = false
+                                                vm.openRecommendations(com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab.INTERESTED)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    }
                 }
             }
+        }
+    }
+
+        if (showStartupSplash) {
+            OtakuStartupSplashOverlay(
+                targetLogoBounds = homeLogoBounds,
+                onFinished = { hasPlayedStartupSplash = true }
+            )
         }
     }
 
@@ -1012,7 +1451,7 @@ fun OtakuAppRoot(
             onInstallUpdate = { updateVm.installUpdate(app) },
             onOpenUnknownSourcesSettings = { updateVm.openUnknownSourcesSettings(app) },
             onRecheckPermission = { updateVm.recheckInstallPermissionAndProceed(app) },
-            onDismiss = updateVm::dismissSheet
+            onDismiss = { updateVm.dismissSheet(app) }
         )
     }
 

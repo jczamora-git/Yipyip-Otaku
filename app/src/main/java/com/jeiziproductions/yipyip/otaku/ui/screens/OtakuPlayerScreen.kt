@@ -95,12 +95,16 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.Tracks
+import androidx.media3.common.TrackSelectionParameters
 import androidx.media3.common.VideoSize
 import androidx.media3.common.text.Cue
 import androidx.media3.common.text.CueGroup
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -116,6 +120,9 @@ import com.jeiziproductions.yipyip.otaku.core.player.AudioTrackCandidate
 import com.jeiziproductions.yipyip.otaku.core.player.FriendlyPlaybackError
 import com.jeiziproductions.yipyip.otaku.core.player.PlaybackErrorClassifier
 import com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic
+import com.jeiziproductions.yipyip.otaku.core.player.VolumeBoostLogic
+import com.jeiziproductions.yipyip.otaku.ui.player.OtakuVolumeBooster
+import com.jeiziproductions.yipyip.otaku.ui.player.VolumeBoostAudioProcessor
 import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuBadge
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons
@@ -160,6 +167,8 @@ fun OtakuPlayerScreen(
     onSaveSubtitleOffset: (episodeId: String, language: String, offsetMs: Long) -> Unit = { _, _, _ -> },
     onUpdateSubtitleAppearance: (SubtitleAppearancePrefs) -> Unit = {},
     onSelectEpisode: (com.jeiziproductions.yipyip.otaku.core.model.AnimeEpisode) -> Unit,
+    onPlaybackReady: (com.jeiziproductions.yipyip.otaku.core.model.AnimeEpisode, StreamCandidate) -> Unit = { _, _ -> },
+    onAttemptStreamFallback: (StreamCandidate, Long) -> Boolean = { _, _ -> false },
     onRetryEpisode: () -> Unit = {},
     onSwitchSource: (SourceDescriptor) -> Unit = {},
     offlineDataSourceFactoryProvider: ((headers: Map<String, String>) -> androidx.media3.datasource.DataSource.Factory)? = null,
@@ -501,6 +510,12 @@ fun OtakuPlayerScreen(
     var viewportHeightPx by remember { mutableFloatStateOf(1f) }
     var activeGesture by remember { mutableStateOf(OtakuGestureMode.IDLE) }
     var gestureFraction by remember { mutableFloatStateOf(0.5f) }
+    // Continuous 0–200% normalized volume state (never persisted above 100% across new playback sessions).
+    var activeVolumePercent by remember(stream.url) { mutableFloatStateOf(0f) }
+    val volumeBoostProcessor = remember(stream.url) { VolumeBoostAudioProcessor() }
+    val volumeBooster = remember(stream.url, volumeBoostProcessor) { OtakuVolumeBooster(volumeBoostProcessor) }
+    val volumeBoostEnabled = state.playerPrefs.volumeBoostEnabled
+    val latestBoostEnabled by rememberUpdatedState(volumeBoostEnabled)
     var preciseSeekTargetMs by remember { mutableLongStateOf(0L) }
     var preciseSeekDeltaMs by remember { mutableLongStateOf(0L) }
     var doubleTapFeedback by remember { mutableStateOf<String?>(null) }
@@ -509,6 +524,7 @@ fun OtakuPlayerScreen(
 
     val latestActiveEpisodeId by rememberUpdatedState(episode?.id)
     val boundEpisodeId = remember(stream.url) { episode?.id }
+    val readyReportedRef = remember(stream.url) { booleanArrayOf(false) }
 
     val exoPlayer = remember(stream.url, stream.headers, validSubtitles) {
         val isLocalUri = stream.url.startsWith("file://", ignoreCase = true) ||
@@ -562,7 +578,19 @@ fun OtakuPlayerScreen(
                 }
             }
 
-        ExoPlayer.Builder(context)
+        val renderersFactory = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: android.content.Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink = DefaultAudioSink.Builder(context)
+                .setEnableFloatOutput(enableFloatOutput)
+                .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                .setAudioProcessors(arrayOf(volumeBoostProcessor))
+                .build()
+        }
+
+        ExoPlayer.Builder(context, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
             .build()
             .apply {
@@ -578,6 +606,30 @@ fun OtakuPlayerScreen(
 
     LaunchedEffect(playbackSpeed, exoPlayer) {
         exoPlayer.setPlaybackSpeed(playbackSpeed)
+    }
+
+    // Ensure audio offload is disabled while Volume Boost is enabled so decoded PCM
+    // always passes through VolumeBoostAudioProcessor. Reset gain if disabled mid-session.
+    LaunchedEffect(volumeBoostEnabled, exoPlayer) {
+        val offloadMode = if (volumeBoostEnabled) {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_DISABLED
+        } else {
+            TrackSelectionParameters.AudioOffloadPreferences.AUDIO_OFFLOAD_MODE_ENABLED
+        }
+        exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
+            .buildUpon()
+            .setAudioOffloadPreferences(
+                TrackSelectionParameters.AudioOffloadPreferences.Builder()
+                    .setAudioOffloadMode(offloadMode)
+                    .build()
+            )
+            .build()
+        if (!volumeBoostEnabled) {
+            if (activeVolumePercent > VolumeBoostLogic.NORMAL_MAX_PERCENT) {
+                activeVolumePercent = VolumeBoostLogic.NORMAL_MAX_PERCENT
+            }
+            volumeBooster.reset()
+        }
     }
 
     LaunchedEffect(selectedSubtitleUrl, exoPlayer) {
@@ -619,6 +671,10 @@ fun OtakuPlayerScreen(
                 if (playbackState == Player.STATE_READY) {
                     playerError = null
                     durationMs = exoPlayer.duration.coerceAtLeast(0L)
+                    if (!readyReportedRef[0] && episode != null) {
+                        readyReportedRef[0] = true
+                        onPlaybackReady(episode, stream)
+                    }
                 } else if (playbackState == Player.STATE_ENDED) {
                     flushProgress(exoPlayer.duration.coerceAtLeast(0L), exoPlayer.duration.coerceAtLeast(0L))
                     if (state.playerPrefs.autoPlayNext && hasNextEpisode) {
@@ -687,10 +743,21 @@ fun OtakuPlayerScreen(
 
             override fun onPlayerError(error: PlaybackException) {
                 isBuffering = false
+                val pos = exoPlayer.currentPosition.coerceAtLeast(0L)
+                if (onAttemptStreamFallback(stream, pos)) {
+                    playerError = null
+                    return
+                }
                 playerError = PlaybackErrorClassifier.classify(error)
+            }
+
+            override fun onAudioSessionIdChanged(audioSessionId: Int) {
+                volumeBooster.attachToSession(audioSessionId)
+                volumeBooster.applyPercent(activeVolumePercent, latestBoostEnabled)
             }
         }
         exoPlayer.addListener(listener)
+        volumeBooster.attachToSession(exoPlayer.audioSessionId)
 
         val lifecycleObserver = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
@@ -706,6 +773,7 @@ fun OtakuPlayerScreen(
             }
             lifecycleOwner.lifecycle.removeObserver(lifecycleObserver)
             exoPlayer.removeListener(listener)
+            volumeBooster.release()
             exoPlayer.release()
         }
     }
@@ -788,6 +856,13 @@ fun OtakuPlayerScreen(
                     var mode = OtakuGestureMode.PENDING
                     var originBrightness = OtakuPlayerHardwareControls.readEffectiveBrightness(activity)
                     val (startVol, maxVol) = OtakuPlayerHardwareControls.readVolumeState(context)
+                    var startNormalizedVol = VolumeBoostLogic.computeStartingNormalizedPercent(
+                        hardwareVolumeStep = startVol,
+                        maxHardwareStep = maxVol,
+                        activeBoostPercent = activeVolumePercent,
+                        boostEnabled = latestBoostEnabled,
+                        boostAvailable = volumeBooster.isBoostAvailable
+                    )
                     var originPosMs = exoPlayer.currentPosition.coerceAtLeast(0L)
                     var moved = false
 
@@ -837,6 +912,13 @@ fun OtakuPlayerScreen(
                                 originBrightness = OtakuPlayerHardwareControls.readEffectiveBrightness(activity)
                                 OtakuGestureMode.VERTICAL_BRIGHTNESS
                             } else {
+                                startNormalizedVol = VolumeBoostLogic.computeStartingNormalizedPercent(
+                                    hardwareVolumeStep = startVol,
+                                    maxHardwareStep = maxVol,
+                                    activeBoostPercent = activeVolumePercent,
+                                    boostEnabled = latestBoostEnabled,
+                                    boostAvailable = volumeBooster.isBoostAvailable
+                                )
                                 OtakuGestureMode.VERTICAL_VOLUME
                             }
                             activeGesture = mode
@@ -867,14 +949,23 @@ fun OtakuPlayerScreen(
                             }
                             OtakuGestureMode.VERTICAL_VOLUME -> {
                                 change.consume()
-                                val deltaFraction = (-dy / (viewportHeightPx * 0.65f))
-                                val nextFraction = ((startVol.toFloat() / maxVol.toFloat()) + deltaFraction).coerceIn(0f, 1f)
-                                gestureFraction = nextFraction
+                                volumeBooster.attachToSession(exoPlayer.audioSessionId)
+                                val boostAvailable = volumeBooster.isBoostAvailable
+                                val maxPct = VolumeBoostLogic.effectiveMaxPercent(latestBoostEnabled, boostAvailable)
+                                val deltaPercent = (-dy / (viewportHeightPx * 0.65f)) * 100f
+                                val nextPercent = VolumeBoostLogic.clampNormalizedPercent(
+                                    percent = startNormalizedVol + deltaPercent,
+                                    boostEnabled = latestBoostEnabled,
+                                    boostAvailable = boostAvailable
+                                )
+                                activeVolumePercent = nextPercent
+                                gestureFraction = (nextPercent / maxPct).coerceIn(0f, 1f)
                                 OtakuPlayerHardwareControls.applyVolumeStep(
                                     context,
-                                    (nextFraction * maxVol).roundToInt(),
+                                    VolumeBoostLogic.computeHardwareVolumeStep(nextPercent, maxVol),
                                     maxVol
                                 )
+                                volumeBooster.applyPercent(nextPercent, latestBoostEnabled)
                             }
                             else -> Unit
                         }
@@ -979,8 +1070,22 @@ fun OtakuPlayerScreen(
         )
         OtakuVerticalGestureIndicator(
             visible = activeGesture == OtakuGestureMode.VERTICAL_VOLUME,
-            fraction = gestureFraction,
+            fraction = VolumeBoostLogic.computeBaseWhiteFillFraction(
+                normalizedPercent = activeVolumePercent,
+                boostEnabled = volumeBoostEnabled,
+                boostAvailable = volumeBooster.isBoostAvailable
+            ),
             isBrightness = false,
+            boostOverlayFraction = VolumeBoostLogic.computeBoostRedOverlayFraction(
+                normalizedPercent = activeVolumePercent,
+                boostEnabled = volumeBoostEnabled,
+                boostAvailable = volumeBooster.isBoostAvailable
+            ),
+            labelOverride = VolumeBoostLogic.formatVolumeLabel(
+                normalizedPercent = activeVolumePercent,
+                boostEnabled = volumeBoostEnabled,
+                boostAvailable = volumeBooster.isBoostAvailable
+            ),
             modifier = Modifier.align(Alignment.CenterStart).padding(start = 28.dp)
         )
         OtakuPreciseSeekOverlay(
@@ -1256,16 +1361,13 @@ fun OtakuPlayerScreen(
                         onClick = {
                             if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         },
-                        modifier = Modifier
-                            .size(68.dp)
-                            .clip(CircleShape)
-                            .background(Color.Black.copy(alpha = 0.42f))
+                        modifier = Modifier.size(68.dp)
                     ) {
                         AnimatedContent(
                             targetState = isPlaying,
                             transitionSpec = {
-                                (fadeIn(tween(140)) + scaleIn(initialScale = 0.8f)) togetherWith
-                                    (fadeOut(tween(120)) + scaleOut(targetScale = 0.8f))
+                                (fadeIn(tween(140)) + scaleIn(initialScale = 0.88f)) togetherWith
+                                    (fadeOut(tween(120)) + scaleOut(targetScale = 0.88f))
                             },
                             label = "otaku_play_pause_icon"
                         ) { playing ->
@@ -1273,7 +1375,7 @@ fun OtakuPlayerScreen(
                                 imageVector = if (playing) OtakuIcons.Pause else OtakuIcons.Play,
                                 contentDescription = if (playing) "Pause" else "Play",
                                 tint = OtakuColors.TextPrimary,
-                                modifier = Modifier.size(44.dp)
+                                modifier = Modifier.size(48.dp)
                             )
                         }
                     }

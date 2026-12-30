@@ -30,3 +30,6 @@ secrets/
 *.aab
 *.idsig
 SHA256SUMS.txt
+
+# Local quick-start guide
+START.md

@@ -78,6 +78,7 @@ import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
  * Distinct monochrome icon mapping for every Home section.
  */
 private fun HomeSectionId.icon(): ImageVector = when (this) {
+    HomeSectionId.PINNED -> OtakuIcons.Pin
     HomeSectionId.CONTINUE_WATCHING -> OtakuIcons.History
     HomeSectionId.FOR_YOU -> OtakuIcons.Sparkle
     HomeSectionId.BECAUSE_YOU_WATCHED -> OtakuIcons.Clapperboard
@@ -114,10 +115,10 @@ fun EditHomeSheet(
     var showResetConfirm by remember { mutableStateOf(false) }
 
     val activeSections = remember(draftOrder, draftHidden) {
-        draftOrder.filterNot { it in draftHidden }
+        draftOrder.filterNot { it == HomeSectionId.PINNED || it in draftHidden }
     }
     val hiddenSections = remember(draftOrder, draftHidden) {
-        draftOrder.filter { it in draftHidden }
+        draftOrder.filter { it != HomeSectionId.PINNED && it in draftHidden }
     }
     val canHideMore = activeSections.size > 1
 
@@ -253,6 +254,43 @@ fun EditHomeSheet(
                             enabled = !HomeSectionOrdering.isDefaultLayout(draftOrder, draftHidden),
                             onClick = { showResetConfirm = true }
                         )
+                    }
+
+                    // Fixed-priority Pinned notice (always first when populated)
+                    Surface(
+                        color = OtakuColors.SurfaceElevated,
+                        shape = RoundedCornerShape(16.dp),
+                        border = BorderStroke(0.7.dp, OtakuColors.Border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = 4.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = OtakuIcons.PinFilled,
+                                contentDescription = null,
+                                tint = OtakuColors.TextPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Text(
+                                text = "Pinned",
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Medium,
+                                color = OtakuColors.TextPrimary
+                            )
+                            Text(
+                                text = "Always first when populated",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
                     }
 
                     // Scrollable keyed LazyColumn for smooth placement & rock-solid drag tracking
@@ -471,7 +509,7 @@ fun EditHomeSheet(
                                                 .pointerInput(section) {
                                                     detectDragGestures(
                                                         onDragStart = {
-                                                            val activeNow = latestDraftOrder.filterNot { it in latestDraftHidden }
+                                                            val activeNow = latestDraftOrder.filterNot { it == HomeSectionId.PINNED || it in latestDraftHidden }
                                                             dragStartIndex = activeNow.indexOf(section)
                                                             totalDragY = 0f
                                                             swipeOffsetPx = 0f
@@ -486,7 +524,7 @@ fun EditHomeSheet(
                                                         onDrag = { change, dragAmount ->
                                                             change.consume()
                                                             if (dragStartIndex < 0) return@detectDragGestures
-                                                            val activeNow = latestDraftOrder.filterNot { it in latestDraftHidden }
+                                                            val activeNow = latestDraftOrder.filterNot { it == HomeSectionId.PINNED || it in latestDraftHidden }
                                                             val currentActiveIdx = activeNow.indexOf(section)
                                                             if (currentActiveIdx < 0) return@detectDragGestures
 

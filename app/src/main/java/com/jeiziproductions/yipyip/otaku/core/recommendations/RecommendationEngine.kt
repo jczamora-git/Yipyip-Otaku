@@ -17,7 +17,6 @@ import kotlin.math.ln
 object RecommendationEngine {
 
     private const val MAX_FOR_YOU_ITEMS = 20
-    private const val MAX_ANCHOR_GROUPS = 3
     private const val MAX_ITEMS_PER_ANCHOR = 12
 
     fun hasSufficientViewingActivity(
@@ -40,7 +39,8 @@ object RecommendationEngine {
         interested: Map<Int, RecommendationSnapshot>,
         rejected: Map<Int, RecommendationSnapshot>,
         knownMediaById: Map<Int, AniListMedia> = emptyMap(),
-        personalizedEnabled: Boolean = true
+        personalizedEnabled: Boolean = true,
+        hiddenGroupSourceIds: Set<Int> = emptySet()
     ): RecommendationFeed {
         if (!personalizedEnabled) {
             return RecommendationFeed(hasSufficientActivity = false)
@@ -223,9 +223,11 @@ object RecommendationEngine {
             )
             .take(MAX_FOR_YOU_ITEMS)
 
-        // Build "Because You Watched <Title>" contextual groups
+        // Build "Because You Watched <Title>" contextual groups (no permanent cap; UI paginates lazily)
         val anchors = buildAnchors(savedAnime, stats, mediaIndex)
+            .filter { it.anilistId !in hiddenGroupSourceIds }
         val becauseGroups = ArrayList<BecauseYouWatchedGroup>()
+        val usedAcrossGroups = HashMap<Int, Int>()
         for (anchor in anchors) {
             val anchorMedia = mediaIndex[anchor.anilistId] ?: continue
             val anchorGenres = anchorMedia.genres.toSet()
@@ -249,7 +251,7 @@ object RecommendationEngine {
                     )
                 }
 
-                // Supplement with high-overlap genre matches from cached pool
+                // Supplement with high-overlap genre matches from cached pool, preferring less-repeated picks
                 if (size < MAX_ITEMS_PER_ANCHOR && anchorGenres.isNotEmpty()) {
                     mediaIndex.values
                         .filter { cand ->
@@ -269,7 +271,8 @@ object RecommendationEngine {
                             Triple(cand, overlap.size, overlap.take(2).joinToString(" & "))
                         }
                         .sortedWith(
-                            compareByDescending<Triple<AniListMedia, Int, String>> { it.second }
+                            compareBy<Triple<AniListMedia, Int, String>> { usedAcrossGroups[it.first.id] ?: 0 }
+                                .thenByDescending { it.second }
                                 .thenByDescending { it.first.averageScore ?: 0 }
                                 .thenBy { it.first.id }
                         )
@@ -290,13 +293,16 @@ object RecommendationEngine {
             }.take(MAX_ITEMS_PER_ANCHOR)
 
             if (groupItems.isNotEmpty()) {
+                groupItems.forEach { item ->
+                    usedAcrossGroups[item.media.id] = (usedAcrossGroups[item.media.id] ?: 0) + 1
+                }
                 becauseGroups += BecauseYouWatchedGroup(
                     anchorAniListId = anchor.anilistId,
                     anchorTitle = anchor.title,
-                    items = groupItems
+                    items = groupItems,
+                    anchorCoverImageUrl = anchorMedia.coverImageUrl
                 )
             }
-            if (becauseGroups.size >= MAX_ANCHOR_GROUPS) break
         }
 
         return RecommendationFeed(

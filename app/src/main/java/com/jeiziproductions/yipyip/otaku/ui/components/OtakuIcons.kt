@@ -107,9 +107,13 @@ object OtakuIcons {
     val Play: ImageVector by lazy {
         roundedIcon("Play") {
             path(fill = stroke) {
-                moveTo(7.5f, 5.2f)
-                lineTo(19f, 12f)
-                lineTo(7.5f, 18.8f)
+                // Soft, plump rounded triangle (optically centered in 24x24 viewport)
+                moveTo(7.3f, 6.8f)
+                quadTo(7.3f, 3.6f, 10.03f, 5.27f)
+                lineTo(18.27f, 10.33f)
+                quadTo(21.0f, 12.0f, 18.27f, 13.67f)
+                lineTo(10.03f, 18.73f)
+                quadTo(7.3f, 20.4f, 7.3f, 17.2f)
                 close()
             }
         }
@@ -118,8 +122,59 @@ object OtakuIcons {
     val Pause: ImageVector by lazy {
         roundedIcon("Pause") {
             path(fill = stroke) {
-                moveTo(6.5f, 5f); lineTo(10.5f, 5f); lineTo(10.5f, 19f); lineTo(6.5f, 19f); close()
-                moveTo(13.5f, 5f); lineTo(17.5f, 5f); lineTo(17.5f, 19f); lineTo(13.5f, 19f); close()
+                // Left full-pill rounded bar (width 4.4, radius 2.2)
+                moveTo(8.4f, 4.6f)
+                arcTo(2.2f, 2.2f, 0f, false, true, 10.6f, 6.8f)
+                lineTo(10.6f, 17.2f)
+                arcTo(2.2f, 2.2f, 0f, false, true, 6.2f, 17.2f)
+                lineTo(6.2f, 6.8f)
+                arcTo(2.2f, 2.2f, 0f, false, true, 8.4f, 4.6f)
+                close()
+                // Right full-pill rounded bar (width 4.4, radius 2.2)
+                moveTo(15.6f, 4.6f)
+                arcTo(2.2f, 2.2f, 0f, false, true, 17.8f, 6.8f)
+                lineTo(17.8f, 17.2f)
+                arcTo(2.2f, 2.2f, 0f, false, true, 13.4f, 17.2f)
+                lineTo(13.4f, 6.8f)
+                arcTo(2.2f, 2.2f, 0f, false, true, 15.6f, 4.6f)
+                close()
+            }
+        }
+    }
+
+    /** Rounded stacked library cards with a subtle plus sign (Add to Library). */
+    val LibraryAdd: ImageVector by lazy {
+        roundedIcon("LibraryAdd") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                // Front rounded card
+                moveTo(8f, 4.2f); lineTo(18f, 4.2f)
+                quadTo(19.8f, 4.2f, 19.8f, 6f); lineTo(19.8f, 15.2f)
+                quadTo(19.8f, 17f, 18f, 17f); lineTo(8f, 17f)
+                quadTo(6.2f, 17f, 6.2f, 15.2f); lineTo(6.2f, 6f)
+                quadTo(6.2f, 4.2f, 8f, 4.2f); close()
+                // Back stacked edge
+                moveTo(4f, 7.8f); lineTo(4f, 18.2f)
+                quadTo(4f, 20f, 5.8f, 20f); lineTo(16.2f, 20f)
+                // Plus sign inside card
+                moveTo(13f, 8f); lineTo(13f, 13.2f)
+                moveTo(10.4f, 10.6f); lineTo(15.6f, 10.6f)
+            }
+        }
+    }
+
+    /** Rounded stacked library cards with a checkmark (Added to Library). */
+    val LibraryAdded: ImageVector by lazy {
+        roundedIcon("LibraryAdded") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(8f, 4.2f); lineTo(18f, 4.2f)
+                quadTo(19.8f, 4.2f, 19.8f, 6f); lineTo(19.8f, 15.2f)
+                quadTo(19.8f, 17f, 18f, 17f); lineTo(8f, 17f)
+                quadTo(6.2f, 17f, 6.2f, 15.2f); lineTo(6.2f, 6f)
+                quadTo(6.2f, 4.2f, 8f, 4.2f); close()
+                moveTo(4f, 7.8f); lineTo(4f, 18.2f)
+                quadTo(4f, 20f, 5.8f, 20f); lineTo(16.2f, 20f)
+                // Checkmark inside card
+                moveTo(9.8f, 10.8f); lineTo(12f, 13f); lineTo(16.2f, 8.4f)
             }
         }
     }
@@ -171,6 +226,76 @@ object OtakuIcons {
                 quadTo(19f, 4f, 19f, 5.2f); lineTo(19f, 19.8f)
                 lineTo(12f, 15.2f); lineTo(5f, 19.8f)
                 lineTo(5f, 5.2f); quadTo(5f, 4f, 6.2f, 4f); close()
+            }
+        }
+    }
+
+    val Heart: ImageVector by lazy {
+        roundedIcon("Heart") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(12f, 20.2f)
+                curveTo(12f, 20.2f, 4f, 15.1f, 4f, 9.2f)
+                curveTo(4f, 6.4f, 6.1f, 4.4f, 8.6f, 4.4f)
+                curveTo(10.1f, 4.4f, 11.4f, 5.2f, 12f, 6.3f)
+                curveTo(12.6f, 5.2f, 13.9f, 4.4f, 15.4f, 4.4f)
+                curveTo(17.9f, 4.4f, 20f, 6.4f, 20f, 9.2f)
+                curveTo(20f, 15.1f, 12f, 20.2f, 12f, 20.2f)
+                close()
+            }
+        }
+    }
+
+    val HeartFilled: ImageVector by lazy {
+        roundedIcon("HeartFilled") {
+            path(fill = stroke) {
+                moveTo(12f, 20.2f)
+                curveTo(12f, 20.2f, 4f, 15.1f, 4f, 9.2f)
+                curveTo(4f, 6.4f, 6.1f, 4.4f, 8.6f, 4.4f)
+                curveTo(10.1f, 4.4f, 11.4f, 5.2f, 12f, 6.3f)
+                curveTo(12.6f, 5.2f, 13.9f, 4.4f, 15.4f, 4.4f)
+                curveTo(17.9f, 4.4f, 20f, 6.4f, 20f, 9.2f)
+                curveTo(20f, 15.1f, 12f, 20.2f, 12f, 20.2f)
+                close()
+            }
+        }
+    }
+
+    val Pin: ImageVector by lazy {
+        roundedIcon("Pin") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(9f, 4f); lineTo(15f, 4f)
+                lineTo(14.5f, 10f); lineTo(17.5f, 13f)
+                lineTo(17.5f, 14.5f); lineTo(6.5f, 14.5f)
+                lineTo(6.5f, 13f); lineTo(9.5f, 10f); close()
+                moveTo(12f, 14.5f); lineTo(12f, 20.5f)
+            }
+        }
+    }
+
+    val PinFilled: ImageVector by lazy {
+        roundedIcon("PinFilled") {
+            path(fill = stroke) {
+                moveTo(9f, 4f); lineTo(15f, 4f)
+                lineTo(14.5f, 10f); lineTo(17.5f, 13f)
+                lineTo(17.5f, 14.5f); lineTo(6.5f, 14.5f)
+                lineTo(6.5f, 13f); lineTo(9.5f, 10f); close()
+            }
+            path(stroke = stroke, strokeLineWidth = 2.0f, strokeLineCap = StrokeCap.Round) {
+                moveTo(12f, 14.2f); lineTo(12f, 20.5f)
+            }
+        }
+    }
+
+    val Share: ImageVector by lazy {
+        roundedIcon("Share") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(15.2f, 6.4f); lineTo(8.8f, 10.6f)
+                moveTo(8.8f, 13.4f); lineTo(15.2f, 17.6f)
+            }
+            path(fill = stroke) {
+                moveTo(20.2f, 5.2f); arcTo(2.4f, 2.4f, 0f, true, true, 15.4f, 5.2f); arcTo(2.4f, 2.4f, 0f, true, true, 20.2f, 5.2f); close()
+                moveTo(9.0f, 12.0f); arcTo(2.4f, 2.4f, 0f, true, true, 4.2f, 12.0f); arcTo(2.4f, 2.4f, 0f, true, true, 9.0f, 12.0f); close()
+                moveTo(20.2f, 18.8f); arcTo(2.4f, 2.4f, 0f, true, true, 15.4f, 18.8f); arcTo(2.4f, 2.4f, 0f, true, true, 20.2f, 18.8f); close()
             }
         }
     }
@@ -580,6 +705,30 @@ object OtakuIcons {
             path(stroke = stroke, strokeLineWidth = 2.0f, strokeLineCap = StrokeCap.Round) {
                 moveTo(12f, 5f); lineTo(12f, 19f)
                 moveTo(5f, 12f); lineTo(19f, 12f)
+            }
+        }
+    }
+
+    val Shuffle: ImageVector by lazy {
+        roundedIcon("Shuffle") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 7f); lineTo(7.6f, 7f)
+                curveTo(10.8f, 7f, 12.6f, 17f, 15.8f, 17f); lineTo(20f, 17f)
+                moveTo(17.2f, 14.2f); lineTo(20f, 17f); lineTo(17.2f, 19.8f)
+                moveTo(4f, 17f); lineTo(7.6f, 17f)
+                curveTo(10.8f, 17f, 12.6f, 7f, 15.8f, 7f); lineTo(20f, 7f)
+                moveTo(17.2f, 4.2f); lineTo(20f, 7f); lineTo(17.2f, 9.8f)
+            }
+        }
+    }
+
+    val Filter: ImageVector by lazy {
+        roundedIcon("Filter") {
+            path(stroke = stroke, strokeLineWidth = 1.9f, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round) {
+                moveTo(4f, 5.5f); lineTo(20f, 5.5f)
+                lineTo(14f, 12.6f); lineTo(14f, 18.2f)
+                lineTo(10f, 20f); lineTo(10f, 12.6f)
+                close()
             }
         }
     }

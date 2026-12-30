@@ -70,14 +70,14 @@ fun WatchlistRemindersScreen(
     onUnsnooze: (animeKey: String) -> Unit,
     onDontRemind: (animeKey: String) -> Unit,
     onMarkOnHold: (SavedAnimeEntry) -> Unit,
-    onToggleNotifications: (Boolean) -> Unit,
-    onSetWatchingThreshold: (Int) -> Unit,
-    onSetPlanToWatchThreshold: (Int) -> Unit,
-    onClearSuppressed: () -> Unit
+    onToggleNotifications: (Boolean) -> Unit = {},
+    onSetWatchingThreshold: (Int) -> Unit = {},
+    onSetPlanToWatchThreshold: (Int) -> Unit = {},
+    onClearSuppressed: () -> Unit,
+    onOpenReminderSettings: () -> Unit = {}
 ) {
     var actionTarget by remember { mutableStateOf<WatchlistReminderItem?>(null) }
     var snoozePickerTarget by remember { mutableStateOf<WatchlistReminderItem?>(null) }
-    var showThresholdSheet by remember { mutableStateOf(false) }
     val dateFmt = remember { SimpleDateFormat("MMM d", Locale.getDefault()) }
 
     val hasAnyReminder = snapshot.inactiveWatching.isNotEmpty() ||
@@ -107,8 +107,13 @@ fun WatchlistRemindersScreen(
             ),
             verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space20)
         ) {
-            // 1. Preferences summary card
+            // 1. Compact link to shared Notifications & Reminders settings (no duplicate controls)
             item(key = "reminder_prefs") {
+                val statusLabel = if (preferences.notificationsEnabled) {
+                    "On · Watching ${preferences.watchingThresholdDays}d · Plan ${preferences.planToWatchThresholdDays}d"
+                } else {
+                    "Off · Tap to configure"
+                }
                 Surface(
                     color = OtakuColors.Surface,
                     shape = RoundedCornerShape(OtakuMetrics.CardRadius),
@@ -119,8 +124,8 @@ fun WatchlistRemindersScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clickable { onToggleNotifications(!preferences.notificationsEnabled) }
-                                .padding(horizontal = OtakuMetrics.CardPadding, vertical = 10.dp),
+                                .clickable(onClick = onOpenReminderSettings)
+                                .padding(horizontal = OtakuMetrics.CardPadding, vertical = 12.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
@@ -131,43 +136,23 @@ fun WatchlistRemindersScreen(
                                 verticalArrangement = Arrangement.spacedBy(1.dp)
                             ) {
                                 Text(
-                                    text = "Watchlist Notifications",
+                                    text = "Reminder Settings",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = OtakuColors.TextPrimary
                                 )
                                 Text(
-                                    text = "Optional · Max 1 reminder per week",
+                                    text = statusLabel,
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = OtakuColors.TextSecondary
+                                    color = OtakuColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            OtakuSwitch(
-                                checked = preferences.notificationsEnabled,
-                                onCheckedChange = onToggleNotifications
-                            )
-                        }
-                        HorizontalDivider(
-                            color = OtakuColors.Border.copy(alpha = 0.7f),
-                            thickness = 0.6.dp,
-                            modifier = Modifier.padding(horizontal = OtakuMetrics.CardPadding)
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable { showThresholdSheet = true }
-                                .padding(horizontal = OtakuMetrics.CardPadding, vertical = 12.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Thresholds",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = OtakuColors.TextPrimary
-                            )
-                            Text(
-                                text = "Watching ${preferences.watchingThresholdDays}d · Plan ${preferences.planToWatchThresholdDays}d",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OtakuColors.TextSecondary
+                            androidx.compose.material3.Icon(
+                                imageVector = OtakuIcons.ChevronRight,
+                                contentDescription = "Open Reminder Settings",
+                                tint = OtakuColors.TextMuted,
+                                modifier = Modifier.size(OtakuMetrics.IconInline)
                             )
                         }
                         if (suppressedCount > 0) {
@@ -374,43 +359,6 @@ fun WatchlistRemindersScreen(
                             onSnooze(target.animeKey, days)
                             snoozePickerTarget = null
                         }
-                    )
-                }
-            }
-        }
-    }
-
-    if (showThresholdSheet) {
-        OtakuAdaptiveModal(
-            title = "Reminder Thresholds",
-            subtitle = "Customize inactivity windows",
-            onDismiss = { showThresholdSheet = false }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = OtakuMetrics.ScreenHorizontal,
-                        end = OtakuMetrics.ScreenHorizontal,
-                        bottom = OtakuMetrics.Space16
-                    ),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ReminderSectionLabel("WATCHING INACTIVITY")
-                ReminderPreferences.WATCHING_THRESHOLD_OPTIONS.forEach { days ->
-                    OtakuSelectionRow(
-                        title = if (days == ReminderPreferences.DEFAULT_WATCHING_THRESHOLD_DAYS) "$days days (Default)" else "$days days",
-                        selected = preferences.watchingThresholdDays == days,
-                        onClick = { onSetWatchingThreshold(days) }
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
-                ReminderSectionLabel("PLAN TO WATCH INACTIVITY")
-                ReminderPreferences.PLAN_TO_WATCH_THRESHOLD_OPTIONS.forEach { days ->
-                    OtakuSelectionRow(
-                        title = if (days == ReminderPreferences.DEFAULT_PLAN_TO_WATCH_THRESHOLD_DAYS) "$days days (Default)" else "$days days",
-                        selected = preferences.planToWatchThresholdDays == days,
-                        onClick = { onSetPlanToWatchThreshold(days) }
                     )
                 }
             }

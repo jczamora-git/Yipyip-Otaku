@@ -322,6 +322,147 @@ class AniListClient(
         }
     }
 
+    /**
+     * Full paginated AniList catalog search supporting Release Status, Season, Year,
+     * multi-select Genres (`genre_in`), and multi-select Tags (`tag_in`) using typed variables.
+     */
+    suspend fun searchCatalog(
+        queryText: String?,
+        filters: AniListSearchFilters,
+        page: Int = 1,
+        perPage: Int = 20,
+        forceRefresh: Boolean = false,
+        sortOverride: List<String>? = null
+    ): AniListResult<AniListPage<AniListMedia>> {
+        val safePage = page.coerceAtLeast(1)
+        val vars = filters.toGraphQLVariables(searchQuery = queryText, page = safePage, perPage = perPage)
+        if (!sortOverride.isNullOrEmpty()) {
+            vars.put("sort", JSONArray().apply { sortOverride.forEach { put(it) } })
+        }
+        val query = """
+            query (
+              ${'$'}page: Int,
+              ${'$'}perPage: Int,
+              ${'$'}search: String,
+              ${'$'}sort: [MediaSort],
+              ${'$'}status: MediaStatus,
+              ${'$'}season: MediaSeason,
+              ${'$'}seasonYear: Int,
+              ${'$'}startDateGreater: FuzzyDateInt,
+              ${'$'}startDateLesser: FuzzyDateInt,
+              ${'$'}genreIn: [String],
+              ${'$'}tagIn: [String]
+            ) {
+              Page(page: ${'$'}page, perPage: ${'$'}perPage) {
+                pageInfo { currentPage hasNextPage }
+                media(
+                  type: ANIME,
+                  isAdult: false,
+                  search: ${'$'}search,
+                  sort: ${'$'}sort,
+                  status: ${'$'}status,
+                  season: ${'$'}season,
+                  seasonYear: ${'$'}seasonYear,
+                  startDate_greater: ${'$'}startDateGreater,
+                  startDate_lesser: ${'$'}startDateLesser,
+                  genre_in: ${'$'}genreIn,
+                  tag_in: ${'$'}tagIn
+                ) {
+                  id
+                  title { romaji english native }
+                  synonyms
+                  format
+                  status
+                  coverImage { large extraLarge }
+                  bannerImage
+                  genres
+                  averageScore
+                  season
+                  seasonYear
+                  episodes
+                  duration
+                  nextAiringEpisode { episode airingAt }
+                }
+              }
+            }
+        """.trimIndent()
+
+        val sortKey = sortOverride?.joinToString(",").orEmpty()
+        val baseKey = filters.cacheKey(searchQuery = queryText, page = safePage, perPage = perPage)
+        val key = if (sortKey.isNotEmpty()) "$baseKey|sort=$sortKey" else baseKey
+        return when (val res = executeQuery(query, vars, TTL_FEED_MS, key, "catalog", forceRefresh)) {
+            is AniListResult.Success -> {
+                val pageObj = res.data.optJSONObject("data")?.optJSONObject("Page")
+                    ?: return AniListResult.Failure("Invalid AniList catalog response")
+                val info = pageObj.optJSONObject("pageInfo")
+                val arr = pageObj.optJSONArray("media") ?: JSONArray()
+                AniListResult.Success(
+                    AniListPage(
+                        items = parseMediaArray(arr).distinctBy { it.id },
+                        currentPage = info?.optInt("currentPage", safePage) ?: safePage,
+                        hasNextPage = info?.optBoolean("hasNextPage", false) ?: false
+                    )
+                )
+            }
+            is AniListResult.Failure -> res
+        }
+    }
+
+    suspend fun fetchGenreCollection(forceRefresh: Boolean = false): AniListResult<List<String>> {
+        val query = "query { GenreCollection }"
+        val key = "meta:genres"
+        return when (val res = executeQuery(query, JSONObject(), TTL_METADATA_MS, key, "genres", forceRefresh)) {
+            is AniListResult.Success -> {
+                val arr = res.data.optJSONObject("data")?.optJSONArray("GenreCollection") ?: JSONArray()
+                val genres = arr.toStringList()
+                    .filterNot { it.equals("Hentai", ignoreCase = true) }
+                    .distinct()
+                    .sorted()
+                AniListResult.Success(genres)
+            }
+            is AniListResult.Failure -> res
+        }
+    }
+
+    suspend fun fetchTagCollection(forceRefresh: Boolean = false): AniListResult<List<AniListTag>> {
+        val query = """
+            query {
+              MediaTagCollection {
+                name
+                category
+                isAdult
+                isGeneralSpoiler
+              }
+            }
+        """.trimIndent()
+        val key = "meta:tags"
+        return when (val res = executeQuery(query, JSONObject(), TTL_METADATA_MS, key, "tags", forceRefresh)) {
+            is AniListResult.Success -> {
+                val arr = res.data.optJSONObject("data")?.optJSONArray("MediaTagCollection") ?: JSONArray()
+                val tags = buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val name = o.optString("name").trim()
+                        if (name.isEmpty()) continue
+                        val isAdult = o.optBoolean("isAdult", false)
+                        if (isAdult) continue
+                        add(
+                            AniListTag(
+                                name = name,
+                                category = o.optString("category").trim(),
+                                isAdult = false,
+                                isGeneralSpoiler = o.optBoolean("isGeneralSpoiler", false)
+                            )
+                        )
+                    }
+                }.distinctBy { it.name.lowercase() }
+                    .sortedWith(compareBy({ it.category.lowercase() }, { it.name.lowercase() }))
+                AniListResult.Success(tags)
+            }
+            is AniListResult.Failure -> res
+        }
+    }
+
     suspend fun fetchMediaDetails(mediaId: Int, forceRefresh: Boolean = false): AniListResult<AniListMedia> {
         val vars = JSONObject().apply { put("id", mediaId) }
         val query = """
@@ -731,5 +872,6 @@ class AniListClient(
         private const val TTL_SCHEDULE_MS = 30 * 60_000L
         private const val TTL_DETAILS_MS = 6 * 60 * 60_000L
         private const val TTL_SUGGESTIONS_MS = 10 * 60_000L
+        private const val TTL_METADATA_MS = 7 * 24 * 60 * 60_000L
     }
 }

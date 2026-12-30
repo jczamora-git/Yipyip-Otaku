@@ -4,6 +4,49 @@ All notable changes to **Yipyip Otaku** (`com.jeiziproductions.yipyip.otaku`) ar
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`vMAJOR.MINOR.PATCH`).
 
+## [1.3.0] - 2026-12-30
+
+**Smart Streaming, Personalization & Sharing Update**
+
+### Added
+- **Yipyip Share Cards (Phase 1 & Phase 2 — pending device verification):**
+  - *Recommend This Anime*: Share entry point in Anime Details (beside Pin) generating high-resolution Story (`1080×1920`, 9:16) and Post (`1080×1350`, 4:5) cards with 3 templates (`Spotlight`, `Editorial`, `Minimal`), full-color anime poster artwork, optional recommendation text (up to 120 characters + quick presets), monochrome AMOLED Yipyip branding, Gallery save (`MediaStore` on Android 10+, `ACTION_CREATE_DOCUMENT` on Android 8–9), and Android Sharesheet sharing via `FileProvider`.
+  - *My Anime Shelf*: Share entry points from Library header and Collection Details to showcase up to 6 selected anime from `Favorites`, `Watchlist`, or `Custom Collections` with preserved ordering, 3 templates (`Top Picks`, `Otaku Shelf`, `Collection`), optional custom heading + presets, Story/Post formats, Save Image, and Share.
+- **Pinned Anime & Priority Home Section:** Pin/Unpin anime from Anime Details (upper-right beside Back), persisted canonically and independently of Favorites/Watchlist/Collections. Pinned always appears as the **first** Home content section whenever at least one anime is pinned (above Continue Watching), is omitted when empty, supports long-press **Unpin from Home**, and is shown as a fixed-priority notice in Edit Home without disrupting saved ordering of other sections.
+- **Continue Watching Dismissal:** Long-press context menu on Home Continue Watching cards to remove an anime from Continue Watching with an Undo snackbar, persisted locally without deleting watch history, playback progress, or Watchlist membership, and automatically restored upon new actual playback.
+- **Direct Favorites Heart Button on Anime Details:** Three-button primary action row (`[ Continue Watching / Watch ] [ Library ] [ Heart ]`) with a monochrome filled white Heart state, animated transition respecting reduced motion, reusing existing Favorites storage.
+- **Watching Streak (Viewing Activity):** Local-first Current Streak, Longest Streak, and 7-day activity integrated into the Data dashboard using a 5-minute actual playback qualification threshold with yesterday grace period.
+- **Advanced AniList Search Filters & Shuffle:** Release status, season, decade-based year picker, multi-select genres and tags, and **Shuffle / Surprise Me** discovery (up to 12 unique random anime suggestions from AniList).
+- **Because You Watched Multi-Group Browsing:** Paginated recommendation feed with multiple watched-anime groups, Load More, Hide Group with Undo, and Restore Hidden Groups.
+- **Automatic Source Selection & Last Working Server:** Automatically picks an eligible installed provider when opening Anime Details, remembers per-anime manually linked sources, remembers the last working playback server per anime, and supports automatic fallback across providers.
+- **Persistent Update Reminder Notifications:** Optional reminder notifications for skipped app updates.
+
+### Changed
+- **Compact Streaming Source Dropdown on Anime Details:** Replaced the large full-width source card on the Watch tab with a compact anchored dropdown aligned beside `Episodes (N)` (matching Library's Watchlist dropdown style), preserving active provider display, match status (`Auto-matched` / `Manually linked`), alternate source switching, and `Find Sources`.
+- **Manage Library Simplification:** Removed the redundant `Bookmark Anime` / `Bookmarked` row from the Manage Library sheet now that Favorites has its own dedicated Heart button, keeping `Watchlist Status` and `Custom Collections`.
+- **Minimal AMOLED Startup Splash:** Simplified the startup overlay to a pure black (`#000000`) background with the original centered Yipyip Y logo smoothly scaling and gliding into the Home header (`~900ms`), with no decorative background artwork and reduced-motion support.
+- **Motion System v2 & Navigation Polish:** Direction-aware fade-through transitions between root tabs, single sliding active bottom-nav pill, `SaveableStateHolder` tab state preservation, poster image crossfades, and refined dropdown/loading animations.
+- **Yipyip Hub Redesign:** Compact `Yipyip Otaku` / `Your anime hub` header, preserved `YOUR SPACE` hero, 2×2 bento cards (`Extensions`, `Data`, `About`, `Help & Guides`), grouped `App Settings` utility panel with quick shortcuts, and `App Version / Check Updates` card positioned at the bottom.
+- **Bento App Settings & Flattened Navigation:** Removed redundant intermediate `Streaming Sources` and `Subtitles` pages (direct bottom sheets instead), replaced speed/completion/parallel-download pickers with compact inline sliders and controls, unified `Notifications & Reminders` across App Settings and Yipyip Hub, and updated Settings Search indexing.
+- **Discovery-Style Library & Downloads Header Shortcut:** Sectioned Library layout (`Watchlist` with status dropdown, `My Collections`, `Favorites`) with a compact Downloads count button and Share button in the Library header.
+- **Interactive Help Center & Troubleshooting:** Two-mode Player guide (`Gestures` / `Controls`), expanded 5-step Getting Started guide, and filterable accordion Troubleshooting guide with numbered steps.
+- **Volume Boost & Unified Volume Indicator:** Default-enabled Volume Boost for fresh installs (respecting explicitly saved preferences), real audio amplification, and a single continuous `0%–200%` vertical volume indicator in fullscreen playback.
+- **Stronger Top Vignette on Anime Details:** Upgraded `OtakuTopVignette` to a taller (`132.dp` + status bar) multi-stop dark gradient scrim (`0.94f` → transparent) for improved status-bar readability while scrolling. (Uses a smooth gradient scrim rather than full-screen pixel backdrop blur.)
+
+### Fixed
+- Fixed duplicate anime entries across Home Continue Watching, Library Watchlist, Watch History, and Data Recently Watched by reusing canonical anime identity.
+- Fixed the overlapping double rounded pill behind the selected bottom navigation tab.
+- Fixed `OtakuViewModel`, `AboutAndHelpScreens`, `AnimeDetailsScreen`, `LastWorkingServerLogic`, and `LibraryScreen` (`OtakuIconButton`) compilation issues encountered during v1.3.0 development.
+- Updated outdated test expectations for `DownloadsUiHelpersTest`, `LibraryFilterLogicTest`, `Phase3RecommendationsTest`, and `Phase2InterfaceAndDataTest` (Settings Search).
+- Fixed `EditHomeSheet` drag index handling so `Pinned` remains fixed-priority and cannot cause off-by-one swaps.
+
+### Experimental
+- **Offline Downloads (Beta):** Initial episode downloading, download queue management (pause/resume/cancel/retry), storage location options, Wi-Fi-only preference, parallel downloads slider (1–4), and offline playback attempts are available for testing. Reliability varies by streaming provider and format (HLS/DASH vs. progressive MP4).
+
+### Known Limitations
+- **Downloads remain experimental / beta:** Background durability without a full foreground download service, HTTP cookie/session forwarding on certain hosts, extractor mirror identity, adaptive HLS/DASH completion verification, orphaned cache cleanup on cancellation, and offline subtitle reliability continue to receive improvements.
+- **Device validation notes:** Unit tests and Android lint passed (`yipyip testunit`). Share Cards export/sharing, Watching Streak, and the latest Anime Details layout refinements continue to benefit from real-world device feedback.
+
 ## [1.2.0] - 2026-12-27
 
 **Library & Playback Experience Update**

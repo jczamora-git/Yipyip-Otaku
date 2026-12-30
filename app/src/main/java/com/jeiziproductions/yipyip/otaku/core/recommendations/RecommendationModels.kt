@@ -52,9 +52,28 @@ data class RecommendationItem(
 data class BecauseYouWatchedGroup(
     val anchorAniListId: Int?,
     val anchorTitle: String,
-    val items: List<RecommendationItem>
+    val items: List<RecommendationItem>,
+    val anchorCoverImageUrl: String? = null
 ) {
     val heading: String get() = "Because You Watched $anchorTitle"
+
+    fun toSnapshot(nowMs: Long = System.currentTimeMillis()): RecommendationSnapshot? {
+        val id = anchorAniListId?.takeIf { it > 0 } ?: return null
+        return RecommendationSnapshot(
+            anilistId = id,
+            title = anchorTitle,
+            coverImageUrl = anchorCoverImageUrl,
+            savedAtMs = nowMs
+        )
+    }
+}
+
+object BecauseYouWatchedPagination {
+    const val INITIAL_PAGE_SIZE: Int = 4
+    const val PAGE_STEP: Int = 4
+
+    fun <T> slice(items: List<T>, visibleCount: Int): List<T> =
+        if (visibleCount <= 0) emptyList() else items.take(visibleCount.coerceAtMost(items.size))
 }
 
 data class RecommendationPreferences(

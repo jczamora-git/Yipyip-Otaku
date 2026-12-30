@@ -37,6 +37,7 @@ class UpdateViewModel(
 
     private var hasQueuedAutoPrompt = false
     private var sessionDismissedTag: String? = null
+    private var hasNotifiedSkippedTagThisSession: String? = null
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
 
@@ -79,6 +80,8 @@ class UpdateViewModel(
 
                     if (release.version <= installedSemantic) {
                         hasQueuedAutoPrompt = false
+                        preferencesStore.clearDismissedRelease()
+                        UpdateReminderNotifier.cancel(appContext)
                         _state.value = UpdateState.UpToDate(
                             currentVersion = installedSemantic.toString(),
                             checkedAtMs = now
@@ -93,9 +96,13 @@ class UpdateViewModel(
                         if (manual) {
                             hasQueuedAutoPrompt = false
                             _isSheetVisible.value = true
-                        } else if (!preferencesStore.isDismissed(release.tagName) &&
-                            sessionDismissedTag != release.tagName
-                        ) {
+                        } else if (preferencesStore.isDismissed(release.tagName)) {
+                            // Persistent reminder once per fresh app launch while skipped version is still newer.
+                            if (hasNotifiedSkippedTagThisSession != release.tagName) {
+                                hasNotifiedSkippedTagThisSession = release.tagName
+                                UpdateReminderNotifier.show(appContext, release.tagName)
+                            }
+                        } else if (sessionDismissedTag != release.tagName) {
                             hasQueuedAutoPrompt = true
                         }
                     }
@@ -330,11 +337,15 @@ class UpdateViewModel(
         }
     }
 
-    fun dismissSheet() {
+    fun dismissSheet(context: Context? = null) {
         val current = _state.value
         if (current is UpdateState.UpdateAvailable) {
             sessionDismissedTag = current.release.tagName
             preferencesStore.dismissRelease(current.release.tagName)
+            if (context != null && hasNotifiedSkippedTagThisSession != current.release.tagName) {
+                hasNotifiedSkippedTagThisSession = current.release.tagName
+                UpdateReminderNotifier.show(context.applicationContext, current.release.tagName)
+            }
         }
         hasQueuedAutoPrompt = false
         _isSheetVisible.value = false

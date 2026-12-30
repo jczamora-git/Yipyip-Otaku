@@ -13,6 +13,7 @@ import android.provider.Settings
 import android.view.WindowManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -144,15 +145,31 @@ object OtakuPlayerHardwareControls {
     }
 }
 
+private val VolumeBoostOverlayRed = Color(0xFFE53935)
+
 @Composable
 fun OtakuVerticalGestureIndicator(
     visible: Boolean,
     fraction: Float,
     isBrightness: Boolean,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    boostOverlayFraction: Float = 0f,
+    labelOverride: String? = null
 ) {
     val clamped = fraction.coerceIn(0f, 1f)
+    val clampedBoost = if (isBrightness) 0f else boostOverlayFraction.coerceIn(0f, 1f)
+    val animatedFill by animateFloatAsState(
+        targetValue = clamped,
+        animationSpec = tween(durationMillis = 60),
+        label = "gesture_fill"
+    )
+    val animatedBoost by animateFloatAsState(
+        targetValue = clampedBoost,
+        animationSpec = tween(durationMillis = 60),
+        label = "gesture_boost_overlay"
+    )
     val percent = (clamped * 100f).roundToInt()
+    val displayText = labelOverride ?: "$percent%"
 
     AnimatedVisibility(
         visible = visible,
@@ -165,14 +182,14 @@ fun OtakuVerticalGestureIndicator(
                 .width(58.dp)
                 .clip(RoundedCornerShape(20.dp))
                 .background(Color.Black.copy(alpha = 0.74f))
-                .padding(vertical = 14.dp, horizontal = 10.dp),
+                .padding(vertical = 14.dp, horizontal = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Icon(
                 imageVector = when {
                     isBrightness -> OtakuIcons.Brightness
-                    percent == 0 -> OtakuIcons.VolumeOff
+                    percent == 0 && clampedBoost <= 0f -> OtakuIcons.VolumeOff
                     else -> OtakuIcons.VolumeUp
                 },
                 contentDescription = if (isBrightness) "Brightness" else "Volume",
@@ -187,22 +204,35 @@ fun OtakuVerticalGestureIndicator(
                     .background(Color.White.copy(alpha = 0.22f)),
                 contentAlignment = Alignment.BottomCenter
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight(clamped)
-                        .clip(RoundedCornerShape(50))
-                        .background(OtakuColors.Accent)
-                )
+                if (animatedFill > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(animatedFill)
+                            .clip(RoundedCornerShape(50))
+                            .background(OtakuColors.Accent)
+                    )
+                }
+                if (animatedBoost > 0f) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .fillMaxHeight(animatedBoost)
+                            .clip(RoundedCornerShape(50))
+                            .background(VolumeBoostOverlayRed)
+                    )
+                }
             }
             Text(
-                text = "$percent%",
+                text = displayText,
                 style = MaterialTheme.typography.labelSmall.copy(
                     fontSize = 11.sp,
                     fontFeatureSettings = "tnum"
                 ),
                 color = OtakuColors.TextPrimary,
-                fontWeight = FontWeight.SemiBold
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

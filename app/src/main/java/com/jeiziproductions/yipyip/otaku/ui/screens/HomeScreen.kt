@@ -1,5 +1,12 @@
 package com.jeiziproductions.yipyip.otaku.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -19,8 +26,15 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -29,9 +43,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -39,6 +56,7 @@ import com.jeiziproductions.yipyip.otaku.core.anilist.ANILIST_GENRES
 import com.jeiziproductions.yipyip.otaku.core.anilist.AniListCatalogCategory
 import com.jeiziproductions.yipyip.otaku.core.anilist.AniListMedia
 import com.jeiziproductions.yipyip.otaku.core.home.HomeSectionId
+import com.jeiziproductions.yipyip.otaku.core.library.PinnedAnimeEntry
 import com.jeiziproductions.yipyip.otaku.core.library.WatchHistoryEntry
 import com.jeiziproductions.yipyip.otaku.ui.app.AniListFeedState
 import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
@@ -54,6 +72,8 @@ import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSearchShortcut
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSectionHeader
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMotion
+import com.jeiziproductions.yipyip.otaku.ui.theme.rememberReducedMotionEnabled
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -87,18 +107,37 @@ fun HomeScreen(
     onRefreshDiscovery: () -> Unit,
     onSaveHomeLayout: (List<HomeSectionId>, Set<HomeSectionId>) -> Unit = { _, _ -> },
     onOpenRecommendations: (RecommendationsTab) -> Unit = {},
-    onScrollingChanged: (Boolean) -> Unit = {}
+    onScrollingChanged: (Boolean) -> Unit = {},
+    hideHeaderLogo: Boolean = false,
+    onHeaderLogoBounds: ((Rect) -> Unit)? = null,
+    onDismissContinueWatching: (WatchHistoryEntry) -> Unit = {},
+    onUndoDismissContinueWatching: (WatchHistoryEntry) -> Unit = {},
+    onOpenPinnedAnime: (PinnedAnimeEntry) -> Unit = {},
+    onUnpinAnime: (String) -> Unit = {}
 ) {
     val activeSource = state.selectedSource
     val continueWatching = state.continueWatching
+    val pinnedAnime = state.pinnedAnime
+    val displayOrder = remember(state.homeSectionOrder, state.hiddenHomeSections, pinnedAnime.isNotEmpty()) {
+        com.jeiziproductions.yipyip.otaku.core.home.HomeSectionOrdering.effectiveDisplayOrder(
+            savedOrder = state.homeSectionOrder,
+            hidden = state.hiddenHomeSections,
+            hasPinnedAnime = pinnedAnime.isNotEmpty()
+        )
+    }
     val updatedFmt = remember { SimpleDateFormat("h:mm a", Locale.getDefault()) }
     var showEditHomeSheet by remember { mutableStateOf(false) }
+    var openMenuAnimeId by remember { mutableStateOf<String?>(null) }
+    var openPinMenuKey by remember { mutableStateOf<String?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
     val listState = rememberLazyListState()
 
     LaunchedEffect(listState.isScrollInProgress) {
         onScrollingChanged(listState.isScrollInProgress)
     }
 
+    Box(modifier = Modifier.fillMaxSize()) {
     PullToRefreshBox(
         isRefreshing = state.isRefreshingDiscovery,
         onRefresh = onRefreshDiscovery,
@@ -124,7 +163,10 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        OtakuBrandMark()
+                        OtakuBrandMark(
+                            hideLogo = hideHeaderLogo,
+                            onLogoBoundsInRoot = onHeaderLogoBounds
+                        )
                         if (state.lastDiscoveryUpdatedMs > 0L) {
                             Text(
                                 text = "Updated ${updatedFmt.format(Date(state.lastDiscoveryUpdatedMs))}",
@@ -200,10 +242,74 @@ fun HomeScreen(
                 }
             }
 
-            // Reorderable Home sections driven by persisted HomeSectionId order and visibility
-            for (sectionId in state.homeSectionOrder) {
-                if (sectionId in state.hiddenHomeSections) continue
+            // Reorderable Home sections driven by persisted HomeSectionId order and visibility.
+            // Pinned is always promoted first when non-empty without mutating saved ordering.
+            for (sectionId in displayOrder) {
                 when (sectionId) {
+                    HomeSectionId.PINNED -> {
+                        if (pinnedAnime.isNotEmpty()) {
+                            item(key = sectionId.stableId) {
+                                Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
+                                    OtakuSectionHeader(
+                                        title = "Pinned",
+                                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                                    )
+                                    LazyRow(
+                                        contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                                    ) {
+                                        items(pinnedAnime, key = { "pin:${it.canonicalKey}" }) { entry ->
+                                            val pinMenuExpanded = openPinMenuKey == entry.canonicalKey
+                                            Box(modifier = Modifier.width(CarouselPosterWidth)) {
+                                                OtakuPosterCard(
+                                                    title = entry.title,
+                                                    posterUrl = entry.thumbnailUrl,
+                                                    subtitle = entry.sourceName.takeIf { it.isNotBlank() },
+                                                    variant = OtakuPosterVariant.STANDARD,
+                                                    onClick = { onOpenPinnedAnime(entry) },
+                                                    onLongClick = { openPinMenuKey = entry.canonicalKey },
+                                                    onLongClickLabel = "Unpin from Home",
+                                                    modifier = Modifier.fillMaxWidth()
+                                                )
+                                                DropdownMenu(
+                                                    expanded = pinMenuExpanded,
+                                                    onDismissRequest = { openPinMenuKey = null },
+                                                    containerColor = OtakuColors.SurfaceElevated,
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    border = BorderStroke(0.7.dp, OtakuColors.Border)
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                imageVector = OtakuIcons.Pin,
+                                                                contentDescription = null,
+                                                                tint = OtakuColors.TextSecondary,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        },
+                                                        text = {
+                                                            Text(
+                                                                text = "Unpin from Home",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = OtakuColors.TextPrimary,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            openPinMenuKey = null
+                                                            onUnpinAnime(entry.canonicalKey)
+                                                        }
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     HomeSectionId.CONTINUE_WATCHING -> {
                         if (continueWatching.isNotEmpty()) {
                             item(key = sectionId.stableId) {
@@ -219,6 +325,7 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
                                     ) {
                                         items(continueWatching.take(12), key = { it.animeId }) { entry ->
+                                            val menuExpanded = openMenuAnimeId == entry.animeId
                                             Box(modifier = Modifier.width(ContinuePosterWidth)) {
                                                 OtakuPosterCard(
                                                     title = entry.animeTitle,
@@ -228,6 +335,8 @@ fun HomeScreen(
                                                     progressFraction = entry.progressFraction,
                                                     variant = OtakuPosterVariant.CONTINUE_WATCHING,
                                                     onClick = { onOpenHistoryDetails(entry) },
+                                                    onLongClick = { openMenuAnimeId = entry.animeId },
+                                                    onLongClickLabel = "Remove from Continue Watching",
                                                     modifier = Modifier.fillMaxWidth()
                                                 )
                                                 OtakuIconButton(
@@ -244,6 +353,48 @@ fun HomeScreen(
                                                         .align(Alignment.TopEnd)
                                                         .padding(4.dp)
                                                 )
+                                                DropdownMenu(
+                                                    expanded = menuExpanded,
+                                                    onDismissRequest = { openMenuAnimeId = null },
+                                                    containerColor = OtakuColors.SurfaceElevated,
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    border = BorderStroke(0.7.dp, OtakuColors.Border)
+                                                ) {
+                                                    DropdownMenuItem(
+                                                        leadingIcon = {
+                                                            Icon(
+                                                                imageVector = OtakuIcons.Close,
+                                                                contentDescription = null,
+                                                                tint = OtakuColors.TextSecondary,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        },
+                                                        text = {
+                                                            Text(
+                                                                text = "Remove from Continue Watching",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = OtakuColors.TextPrimary,
+                                                                maxLines = 1,
+                                                                softWrap = false
+                                                            )
+                                                        },
+                                                        onClick = {
+                                                            openMenuAnimeId = null
+                                                            onDismissContinueWatching(entry)
+                                                            snackbarScope.launch {
+                                                                snackbarHostState.currentSnackbarData?.dismiss()
+                                                                val res = snackbarHostState.showSnackbar(
+                                                                    message = "Removed from Continue Watching",
+                                                                    actionLabel = "Undo",
+                                                                    duration = SnackbarDuration.Short
+                                                                )
+                                                                if (res == SnackbarResult.ActionPerformed) {
+                                                                    onUndoDismissContinueWatching(entry)
+                                                                }
+                                                            }
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -388,6 +539,13 @@ fun HomeScreen(
             }
         }
     }
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(bottom = OtakuMetrics.Space12)
+    )
+    }
 
     if (showEditHomeSheet) {
         EditHomeSheet(
@@ -446,6 +604,14 @@ private fun DiscoveryCarouselSection(
     onItemClick: (AniListMedia) -> Unit,
     onRetry: () -> Unit
 ) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    val sectionState = when {
+        feed.isLoading && feed.items.isEmpty() -> 0
+        feed.error != null && feed.items.isEmpty() -> 1
+        feed.items.isNotEmpty() -> 2
+        else -> 3
+    }
+
     Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
         OtakuSectionHeader(
             title = title,
@@ -453,41 +619,55 @@ private fun DiscoveryCarouselSection(
             onAction = onSeeAll,
             modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
         )
-        when {
-            feed.isLoading && feed.items.isEmpty() -> {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
-                    horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
-                ) {
-                    items(5) {
-                        OtakuPosterPlaceholder(modifier = Modifier.width(CarouselPosterWidth))
+        AnimatedContent(
+            targetState = sectionState,
+            transitionSpec = {
+                if (reducedMotion) {
+                    EnterTransition.None togetherWith ExitTransition.None
+                } else {
+                    fadeIn(tween(OtakuMotion.FadeThroughMs, easing = OtakuMotion.DecelerateEasing)) togetherWith
+                        fadeOut(tween(OtakuMotion.FastMs, easing = OtakuMotion.StandardEasing))
+                }
+            },
+            label = "discovery_section_$title"
+        ) { target ->
+            when (target) {
+                0 -> {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                    ) {
+                        items(5) {
+                            OtakuPosterPlaceholder(modifier = Modifier.width(CarouselPosterWidth))
+                        }
                     }
                 }
-            }
-            feed.error != null && feed.items.isEmpty() -> {
-                OtakuErrorBanner(
-                    message = feed.error,
-                    actionLabel = "Retry",
-                    onAction = onRetry,
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                )
-            }
-            feed.items.isNotEmpty() -> {
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
-                    horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
-                ) {
-                    items(feed.items, key = { it.id }) { media ->
-                        OtakuPosterCard(
-                            title = media.displayTitle,
-                            posterUrl = media.coverImageUrl,
-                            subtitle = media.scoreOutOfTen?.let { "★ ${"%.1f".format(it)}" } ?: media.format,
-                            variant = OtakuPosterVariant.STANDARD,
-                            onClick = { onItemClick(media) },
-                            modifier = Modifier.width(CarouselPosterWidth)
-                        )
+                1 -> {
+                    OtakuErrorBanner(
+                        message = feed.error.orEmpty(),
+                        actionLabel = "Retry",
+                        onAction = onRetry,
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    )
+                }
+                2 -> {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                    ) {
+                        items(feed.items, key = { it.id }) { media ->
+                            OtakuPosterCard(
+                                title = media.displayTitle,
+                                posterUrl = media.coverImageUrl,
+                                subtitle = media.scoreOutOfTen?.let { "★ ${"%.1f".format(it)}" } ?: media.format,
+                                variant = OtakuPosterVariant.STANDARD,
+                                onClick = { onItemClick(media) },
+                                modifier = Modifier.width(CarouselPosterWidth)
+                            )
+                        }
                     }
                 }
+                else -> Unit
             }
         }
     }

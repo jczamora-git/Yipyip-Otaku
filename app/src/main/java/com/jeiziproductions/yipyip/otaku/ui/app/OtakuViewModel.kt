@@ -9,6 +9,8 @@ import com.jeiziproductions.yipyip.otaku.core.anilist.AniListCatalogCategory
 import com.jeiziproductions.yipyip.otaku.core.anilist.AniListClient
 import com.jeiziproductions.yipyip.otaku.core.anilist.AniListMedia
 import com.jeiziproductions.yipyip.otaku.core.anilist.AniListResult
+import com.jeiziproductions.yipyip.otaku.core.anilist.AniListSearchFilters
+import com.jeiziproductions.yipyip.otaku.core.anilist.AniListTag
 import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamEngineStatus
 import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamPluginEntry
 import com.jeiziproductions.yipyip.otaku.core.cloudstream.CloudStreamRepo
@@ -20,10 +22,13 @@ import com.jeiziproductions.yipyip.otaku.core.error.SourceResult
 import com.jeiziproductions.yipyip.otaku.core.home.HomeSectionId
 import com.jeiziproductions.yipyip.otaku.core.library.AnimePlaybackPreferences
 import com.jeiziproductions.yipyip.otaku.core.library.AutoStatusLogic
+import com.jeiziproductions.yipyip.otaku.core.library.ContinueWatchingLogic
 import com.jeiziproductions.yipyip.otaku.core.library.CustomCollection
 import com.jeiziproductions.yipyip.otaku.core.library.CustomCollectionItem
 import com.jeiziproductions.yipyip.otaku.core.library.CustomCollectionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.CustomCollectionStore
+import com.jeiziproductions.yipyip.otaku.core.library.PinnedAnimeEntry
+import com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.EpisodeProgressEntry
 import com.jeiziproductions.yipyip.otaku.core.library.LibraryStatus
 import com.jeiziproductions.yipyip.otaku.core.library.MatchMethod
@@ -34,6 +39,7 @@ import com.jeiziproductions.yipyip.otaku.core.library.SavedAnimeEntry
 import com.jeiziproductions.yipyip.otaku.core.library.SubtitleAppearancePrefs
 import com.jeiziproductions.yipyip.otaku.core.library.ViewingStats
 import com.jeiziproductions.yipyip.otaku.core.library.WatchHistoryEntry
+import com.jeiziproductions.yipyip.otaku.core.recommendations.BecauseYouWatchedGroup
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationEngine
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationFeed
 import com.jeiziproductions.yipyip.otaku.core.recommendations.RecommendationItem
@@ -88,6 +94,7 @@ sealed interface OtakuOverlay {
     data object SettingsRoute : OtakuOverlay
     data object SubtitleSettingsRoute : OtakuOverlay
     data object AboutRoute : OtakuOverlay
+    data object HelpCenterRoute : OtakuOverlay
     data object DataRoute : OtakuOverlay
     data object RecommendationsRoute : OtakuOverlay
     data object WatchlistRemindersRoute : OtakuOverlay
@@ -141,6 +148,24 @@ data class OtakuAppState(
     val isLoadingSuggestions: Boolean = false,
     val multiSourceResults: List<ProviderSearchGroup> = emptyList(),
     val isMultiSearching: Boolean = false,
+
+    // Advanced AniList catalog search & filters (independent from CloudStream source search)
+    val searchFilters: AniListSearchFilters = AniListSearchFilters(),
+    val catalogResults: List<AniListMedia> = emptyList(),
+    val catalogPage: Int = 1,
+    val catalogHasNextPage: Boolean = false,
+    val isLoadingCatalog: Boolean = false,
+    val isLoadingMoreCatalog: Boolean = false,
+    val catalogError: String? = null,
+    val availableGenres: List<String> = ANILIST_GENRES,
+    val availableTags: List<AniListTag> = emptyList(),
+    val isLoadingFilterMetadata: Boolean = false,
+
+    // Separate presentation state for Search Shuffle / Surprise Me
+    val isShuffleMode: Boolean = false,
+    val shuffleResults: List<AniListMedia> = emptyList(),
+    val isLoadingShuffle: Boolean = false,
+    val shuffleError: String? = null,
 
     // AniList Discovery Home feeds
     val trendingFeed: AniListFeedState = AniListFeedState(),
@@ -233,6 +258,9 @@ data class OtakuAppState(
     val customCollections: List<CustomCollection> = emptyList(),
     val selectedCollectionId: String? = null,
     val episodeProgress: Map<String, EpisodeProgressEntry> = emptyMap(),
+    val dailyWatchTimeMs: Map<String, Long> = emptyMap(),
+    val dismissedContinueWatching: Map<String, Long> = emptyMap(),
+    val pinnedAnime: List<PinnedAnimeEntry> = emptyList(),
     val playerPrefs: PlayerPreferences = PlayerPreferences(),
     val currentAnimePlaybackPrefs: AnimePlaybackPreferences = AnimePlaybackPreferences(),
     val subtitleOffsets: Map<String, Long> = emptyMap(),
@@ -241,15 +269,18 @@ data class OtakuAppState(
     val recommendationPrefs: RecommendationPreferences = RecommendationPreferences(),
     val interestedRecommendations: Map<Int, RecommendationSnapshot> = emptyMap(),
     val rejectedRecommendations: Map<Int, RecommendationSnapshot> = emptyMap(),
+    val hiddenRecommendationGroups: Map<Int, RecommendationSnapshot> = emptyMap(),
     val recommendationFeed: RecommendationFeed = RecommendationFeed(),
     val recommendationsInitialTab: com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab =
         com.jeiziproductions.yipyip.otaku.ui.screens.RecommendationsTab.FOR_YOU,
     val reminderPrefs: ReminderPreferences = ReminderPreferences(),
     val reminderSnapshot: WatchlistReminderSnapshot = WatchlistReminderSnapshot(),
-    val reminderSuppressedCount: Int = 0
+    val reminderSuppressedCount: Int = 0,
+    val settingsInitialCategory: String? = null
 ) {
     val activeOverlay: OtakuOverlay? get() = overlayStack.lastOrNull()
-    val continueWatching: List<WatchHistoryEntry> get() = watchHistory.filterNot { it.isCompleted }
+    val continueWatching: List<WatchHistoryEntry>
+        get() = ContinueWatchingLogic.filter(watchHistory, dismissedContinueWatching)
     val recentlyWatched: List<WatchHistoryEntry> get() = watchHistory
     val currentSavedEntry: SavedAnimeEntry?
         get() {
@@ -307,13 +338,21 @@ class OtakuViewModel(
     private var correctMatchJob: Job? = null
     private var autoMatchJob: Job? = null
     private var genreJob: Job? = null
+    private var catalogJob: Job? = null
+    private var filterMetaJob: Job? = null
+    private var shuffleJob: Job? = null
+    private var shuffleGeneration: Long = 0L
+    private var recentlyShuffledIds: List<Int> = emptyList()
+    private var lastShuffleTapMs: Long = 0L
     private var playEpisodeJob: Job? = null
     private var playEpisodeGeneration: Long = 0L
+    private val failedStreamUrlsForEpisode = mutableSetOf<String>()
     // In-memory cache of ambiguous/empty auto-match results: anilistId -> checkedAtMs
     private val autoMatchNegativeCache = mutableMapOf<Int, Long>()
     private val knownAniListMedia = MutableStateFlow<Map<Int, AniListMedia>>(emptyMap())
     private val _recInterestedFallback = MutableStateFlow<Map<Int, RecommendationSnapshot>>(emptyMap())
     private val _recRejectedFallback = MutableStateFlow<Map<Int, RecommendationSnapshot>>(emptyMap())
+    private val _recHiddenGroupsFallback = MutableStateFlow<Map<Int, RecommendationSnapshot>>(emptyMap())
     private val _recPrefsFallback = MutableStateFlow(RecommendationPreferences())
     private val _remPrefsFallback = MutableStateFlow(ReminderPreferences())
     private val _remSnoozedFallback = MutableStateFlow<Map<String, Long>>(emptyMap())
@@ -324,6 +363,8 @@ class OtakuViewModel(
         get() = recommendationStore?.interested ?: _recInterestedFallback
     private val recRejectedFlow: StateFlow<Map<Int, RecommendationSnapshot>>
         get() = recommendationStore?.rejected ?: _recRejectedFallback
+    private val recHiddenGroupsFlow: StateFlow<Map<Int, RecommendationSnapshot>>
+        get() = recommendationStore?.hiddenGroups ?: _recHiddenGroupsFallback
     private val recPrefsFlow: StateFlow<RecommendationPreferences>
         get() = recommendationStore?.preferences ?: _recPrefsFallback
     private val remPrefsFlow: StateFlow<ReminderPreferences>
@@ -361,8 +402,15 @@ class OtakuViewModel(
             libraryStore.searchHistory,
             libraryStore.playerPrefs,
             libraryStore.animePlaybackPrefs,
-            libraryStore.subtitleOffsets
-        ) { histBundle, searches, prefs, animePrefsMap, subOffsets ->
+            combine(
+                libraryStore.subtitleOffsets,
+                libraryStore.dailyWatchTime,
+                libraryStore.dismissedContinueWatching,
+                libraryStore.pinnedAnime
+            ) { offsets, daily, dismissed, pinned ->
+                LibraryExtras(offsets, daily, dismissed, pinned)
+            }
+        ) { histBundle, searches, prefs, animePrefsMap, extras ->
             LibraryTuple(
                 histBundle.saved,
                 histBundle.history,
@@ -372,7 +420,10 @@ class OtakuViewModel(
                 searches,
                 prefs,
                 animePrefsMap,
-                subOffsets
+                extras.subtitleOffsets,
+                extras.dailyWatchTimeMs,
+                extras.dismissedContinueWatching,
+                extras.pinnedAnime
             )
         },
         combine(
@@ -380,13 +431,20 @@ class OtakuViewModel(
             recRejectedFlow,
             recPrefsFlow,
             knownAniListMedia,
-            combine(remPrefsFlow, remSnoozedFlow, remSuppressedFlow, collectionsFlow) { rp, rs, rsup, cols ->
-                RemAndCollections(rp, rs, rsup, cols)
+            combine(
+                remPrefsFlow,
+                remSnoozedFlow,
+                remSuppressedFlow,
+                collectionsFlow,
+                recHiddenGroupsFlow
+            ) { rp, rs, rsup, cols, hiddenGroups ->
+                RemAndCollections(rp, rs, rsup, cols, hiddenGroups)
             }
         ) { interested, rejected, recPrefs, knownMedia, remBundle ->
             RecTuple(
                 interested,
                 rejected,
+                remBundle.hiddenGroups,
                 recPrefs,
                 knownMedia,
                 remBundle.remPrefs,
@@ -422,7 +480,8 @@ class OtakuViewModel(
             interested = rec.interested,
             rejected = rec.rejected,
             knownMediaById = rec.knownMedia,
-            personalizedEnabled = rec.prefs.personalizedEnabled
+            personalizedEnabled = rec.prefs.personalizedEnabled,
+            hiddenGroupSourceIds = rec.hiddenGroups.keys
         )
         val knownTotals = rec.knownMedia.mapNotNull { (id, m) ->
             m.episodes?.takeIf { it > 0 }?.let { "anilist:$id" to it }
@@ -453,6 +512,9 @@ class OtakuViewModel(
             savedAnime = lib.saved,
             watchHistory = lib.history,
             episodeProgress = lib.episodeProgress,
+            dailyWatchTimeMs = lib.dailyWatchTimeMs,
+            dismissedContinueWatching = lib.dismissedContinueWatching,
+            pinnedAnime = lib.pinnedAnime,
             searchHistory = lib.searches,
             playerPrefs = lib.prefs,
             currentAnimePlaybackPrefs = activeAnimePrefs,
@@ -462,6 +524,7 @@ class OtakuViewModel(
             recommendationPrefs = rec.prefs,
             interestedRecommendations = rec.interested,
             rejectedRecommendations = rec.rejected,
+            hiddenRecommendationGroups = rec.hiddenGroups,
             recommendationFeed = recFeed,
             reminderPrefs = rec.remPrefs,
             reminderSnapshot = remSnap,
@@ -478,12 +541,14 @@ class OtakuViewModel(
         val remPrefs: ReminderPreferences,
         val remSnoozed: Map<String, Long>,
         val remSuppressed: Set<String>,
-        val collections: List<CustomCollection>
+        val collections: List<CustomCollection>,
+        val hiddenGroups: Map<Int, RecommendationSnapshot>
     )
 
     private data class RecTuple(
         val interested: Map<Int, RecommendationSnapshot>,
         val rejected: Map<Int, RecommendationSnapshot>,
+        val hiddenGroups: Map<Int, RecommendationSnapshot>,
         val prefs: RecommendationPreferences,
         val knownMedia: Map<Int, AniListMedia>,
         val remPrefs: ReminderPreferences,
@@ -516,7 +581,17 @@ class OtakuViewModel(
         val searches: List<String>,
         val prefs: PlayerPreferences,
         val animePrefsMap: Map<String, AnimePlaybackPreferences>,
-        val subtitleOffsets: Map<String, Long>
+        val subtitleOffsets: Map<String, Long>,
+        val dailyWatchTimeMs: Map<String, Long>,
+        val dismissedContinueWatching: Map<String, Long>,
+        val pinnedAnime: List<PinnedAnimeEntry>
+    )
+
+    private data class LibraryExtras(
+        val subtitleOffsets: Map<String, Long>,
+        val dailyWatchTimeMs: Map<String, Long>,
+        val dismissedContinueWatching: Map<String, Long>,
+        val pinnedAnime: List<PinnedAnimeEntry>
     )
 
     init {
@@ -1060,6 +1135,14 @@ class OtakuViewModel(
         localState.update { it.copy(searchQuery = query) }
         quickSearchJob?.cancel()
         val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            localState.update { it.copy(aniListSuggestions = emptyList(), quickSuggestions = emptyList(), isLoadingSuggestions = false) }
+            // Refresh default discovery catalog when clearing query (unless already loaded with current filters)
+            if (localState.value.catalogResults.isEmpty() && !localState.value.isLoadingCatalog) {
+                loadAniListCatalog(reset = true, queryOverride = "")
+            }
+            return
+        }
         if (trimmed.length < 2) {
             localState.update { it.copy(aniListSuggestions = emptyList(), quickSuggestions = emptyList(), isLoadingSuggestions = false) }
             return
@@ -1083,6 +1166,248 @@ class OtakuViewModel(
                         localState.update { it.copy(aniListSuggestions = emptyList(), isLoadingSuggestions = false) }
                     }
                 }
+            }
+        }
+    }
+
+    fun ensureFilterMetadataLoaded() {
+        val current = localState.value
+        if (current.availableTags.isNotEmpty() || current.isLoadingFilterMetadata) return
+        filterMetaJob?.cancel()
+        filterMetaJob = viewModelScope.launch {
+            localState.update { it.copy(isLoadingFilterMetadata = true) }
+            val genresDef = async { aniListClient.fetchGenreCollection() }
+            val tagsDef = async { aniListClient.fetchTagCollection() }
+            val genresRes = genresDef.await()
+            val tagsRes = tagsDef.await()
+            localState.update { state ->
+                state.copy(
+                    availableGenres = when (genresRes) {
+                        is AniListResult.Success -> genresRes.data.ifEmpty { state.availableGenres }
+                        is AniListResult.Failure -> state.availableGenres
+                    },
+                    availableTags = when (tagsRes) {
+                        is AniListResult.Success -> tagsRes.data
+                        is AniListResult.Failure -> state.availableTags
+                    },
+                    isLoadingFilterMetadata = false
+                )
+            }
+        }
+    }
+
+    fun applySearchFilters(filters: AniListSearchFilters) {
+        localState.update { it.copy(searchFilters = filters) }
+        loadAniListCatalog(reset = true, filtersOverride = filters)
+        if (localState.value.isShuffleMode) {
+            shuffleAnime()
+        }
+    }
+
+    fun clearSearchFilters() {
+        val empty = AniListSearchFilters()
+        localState.update { it.copy(searchFilters = empty) }
+        loadAniListCatalog(reset = true, filtersOverride = empty)
+        if (localState.value.isShuffleMode) {
+            shuffleAnime()
+        }
+    }
+
+    /**
+     * Fetches up to 12 unique random anime suggestions from AniList using the currently
+     * applied search filters without modifying typed query, history, or normal search results.
+     */
+    fun shuffleAnime() {
+        val now = System.currentTimeMillis()
+        if (now - lastShuffleTapMs < com.jeiziproductions.yipyip.otaku.core.anilist.AniListShuffleLogic.MIN_SHUFFLE_COOLDOWN_MS &&
+            localState.value.isLoadingShuffle
+        ) {
+            return
+        }
+        lastShuffleTapMs = now
+        val appliedFilters = localState.value.searchFilters
+        val hasFilters = !appliedFilters.isEmpty
+        val generation = ++shuffleGeneration
+        shuffleJob?.cancel()
+
+        localState.update {
+            it.copy(
+                isShuffleMode = true,
+                isLoadingShuffle = true,
+                shuffleError = null
+            )
+        }
+
+        shuffleJob = viewModelScope.launch {
+            try {
+                val primary = com.jeiziproductions.yipyip.otaku.core.anilist.AniListShuffleLogic.pickPrimaryRequest(
+                    hasFilters = hasFilters
+                )
+                val primaryRes = aniListClient.searchCatalog(
+                    queryText = null,
+                    filters = appliedFilters,
+                    page = primary.page,
+                    perPage = com.jeiziproductions.yipyip.otaku.core.anilist.AniListShuffleLogic.PER_PAGE,
+                    sortOverride = listOf(primary.sort)
+                )
+                if (generation != shuffleGeneration) return@launch
+
+                when (primaryRes) {
+                    is AniListResult.Failure -> {
+                        localState.update {
+                            if (generation != shuffleGeneration) it
+                            else it.copy(isLoadingShuffle = false, shuffleError = primaryRes.message)
+                        }
+                    }
+                    is AniListResult.Success -> {
+                        val pool = primaryRes.data.items.toMutableList()
+                        val secondary = com.jeiziproductions.yipyip.otaku.core.anilist.AniListShuffleLogic.pickSecondaryRequest(
+                            primary = primary,
+                            hasFilters = hasFilters,
+                            primaryHasNextPage = primaryRes.data.hasNextPage
+                        )
+                        if (secondary != null) {
+                            val secRes = aniListClient.searchCatalog(
+                                queryText = null,
+                                filters = appliedFilters,
+                                page = secondary.page,
+                                perPage = com.jeiziproductions.yipyip.otaku.core.anilist.AniListShuffleLogic.PER_PAGE,
+                                sortOverride = listOf(secondary.sort)
+                            )
+                            if (generation != shuffleGeneration) return@launch
+                            if (secRes is AniListResult.Success) {
+                                pool += secRes.data.items
+                            }
+                        }
+
+                        val picked = com.jeiziproductions.yipyip.otaku.core.anilist.AniListShuffleLogic.selectUniqueRandomBatch(
+                            pool = pool,
+                            recentlyShownIds = recentlyShuffledIds.toSet(),
+                            limit = com.jeiziproductions.yipyip.otaku.core.anilist.AniListShuffleLogic.RESULT_LIMIT
+                        )
+                        recentlyShuffledIds = com.jeiziproductions.yipyip.otaku.core.anilist.AniListShuffleLogic.updateRecentHistory(
+                            previous = recentlyShuffledIds,
+                            newlyShown = picked
+                        )
+                        localState.update {
+                            if (generation != shuffleGeneration) it
+                            else it.copy(
+                                isShuffleMode = true,
+                                shuffleResults = picked,
+                                isLoadingShuffle = false,
+                                shuffleError = null
+                            )
+                        }
+                    }
+                }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Exception) {
+                if (generation != shuffleGeneration) return@launch
+                localState.update {
+                    if (generation != shuffleGeneration) it
+                    else it.copy(
+                        isLoadingShuffle = false,
+                        shuffleError = e.message?.takeIf { m -> m.isNotBlank() } ?: "Couldn't load random suggestions."
+                    )
+                }
+            }
+        }
+    }
+
+    fun exitShuffleMode() {
+        shuffleJob?.cancel()
+        shuffleGeneration++
+        localState.update {
+            it.copy(
+                isShuffleMode = false,
+                isLoadingShuffle = false,
+                shuffleError = null
+            )
+        }
+    }
+
+    fun loadAniListCatalog(
+        reset: Boolean = true,
+        filtersOverride: AniListSearchFilters? = null,
+        queryOverride: String? = null
+    ) {
+        val stateNow = localState.value
+        val activeFilters = filtersOverride ?: stateNow.searchFilters
+        val activeQuery = (queryOverride ?: stateNow.searchQuery).trim()
+        val nextPage = if (reset) 1 else (stateNow.catalogPage + 1)
+
+        if (!reset && (!stateNow.catalogHasNextPage || stateNow.isLoadingMoreCatalog || stateNow.isLoadingCatalog)) {
+            return
+        }
+
+        if (reset) {
+            catalogJob?.cancel()
+            localState.update {
+                it.copy(
+                    isLoadingCatalog = true,
+                    isLoadingMoreCatalog = false,
+                    catalogError = null,
+                    catalogPage = 1
+                )
+            }
+        } else {
+            localState.update {
+                it.copy(
+                    isLoadingMoreCatalog = true,
+                    catalogError = null
+                )
+            }
+        }
+
+        catalogJob = viewModelScope.launch {
+            try {
+                when (
+                    val res = aniListClient.searchCatalog(
+                        queryText = activeQuery.takeIf { it.isNotEmpty() },
+                        filters = activeFilters,
+                        page = nextPage,
+                        perPage = 20
+                    )
+                ) {
+                    is AniListResult.Success -> {
+                        localState.update { current ->
+                            // Ignore stale result if filters/query changed while in flight
+                            if (current.searchFilters != activeFilters || current.searchQuery.trim() != activeQuery) {
+                                current
+                            } else {
+                                val merged = if (reset) {
+                                    res.data.items.distinctBy { it.id }
+                                } else {
+                                    (current.catalogResults + res.data.items).distinctBy { it.id }
+                                }
+                                current.copy(
+                                    catalogResults = merged,
+                                    catalogPage = res.data.currentPage,
+                                    catalogHasNextPage = res.data.hasNextPage,
+                                    isLoadingCatalog = false,
+                                    isLoadingMoreCatalog = false,
+                                    catalogError = null
+                                )
+                            }
+                        }
+                    }
+                    is AniListResult.Failure -> {
+                        localState.update { current ->
+                            if (current.searchFilters != activeFilters || current.searchQuery.trim() != activeQuery) {
+                                current
+                            } else {
+                                current.copy(
+                                    isLoadingCatalog = false,
+                                    isLoadingMoreCatalog = false,
+                                    catalogError = res.message
+                                )
+                            }
+                        }
+                    }
+                }
+            } catch (c: CancellationException) {
+                throw c
             }
         }
     }
@@ -1113,6 +1438,9 @@ class OtakuViewModel(
         }
 
         libraryStore.addSearchQuery(query)
+
+        // Update AniList catalog alongside CloudStream multi-source search without mixing raw results.
+        loadAniListCatalog(reset = true, queryOverride = query)
 
         // Always perform concurrent multi-source search across all loaded CloudStream providers.
         runMultiSourceSearch(query, sources)
@@ -2005,12 +2333,17 @@ class OtakuViewModel(
         }
     }
 
-    fun openSettings() {
+    fun openSettings(initialCategory: String? = null) {
         localState.update {
             it.copy(
+                settingsInitialCategory = initialCategory,
                 overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.SettingsRoute } + OtakuOverlay.SettingsRoute
             )
         }
+    }
+
+    fun openReminderSettings() {
+        openSettings(initialCategory = "NOTIFICATIONS_REMINDERS")
     }
 
     fun openSubtitleSettings() {
@@ -2025,6 +2358,14 @@ class OtakuViewModel(
         localState.update {
             it.copy(
                 overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.AboutRoute } + OtakuOverlay.AboutRoute
+            )
+        }
+    }
+
+    fun openHelpCenter() {
+        localState.update {
+            it.copy(
+                overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.HelpCenterRoute } + OtakuOverlay.HelpCenterRoute
             )
         }
     }
@@ -2070,6 +2411,26 @@ class OtakuViewModel(
 
     fun clearRecommendationFeedback() {
         recommendationStore?.clearAllFeedback()
+    }
+
+    fun hideRecommendationGroup(group: BecauseYouWatchedGroup) {
+        val snap = group.toSnapshot() ?: return
+        recommendationStore?.hideGroup(snap)
+    }
+
+    fun restoreRecommendationGroup(anilistId: Int) {
+        recommendationStore?.restoreGroup(anilistId)
+    }
+
+    fun openRecommendationAnchorAnime(anilistId: Int, fallbackTitle: String, coverUrl: String? = null) {
+        val existing = knownAniListMedia.value[anilistId]
+        val media = existing ?: AniListMedia(
+            id = anilistId,
+            titleRomaji = fallbackTitle,
+            titleEnglish = fallbackTitle,
+            coverImageUrl = coverUrl
+        )
+        openAniListAnime(media)
     }
 
     fun saveRecommendationToWatchlist(media: AniListMedia) {
@@ -2303,15 +2664,41 @@ class OtakuViewModel(
         libraryStore.clearHistory()
     }
 
+    fun dismissFromContinueWatching(entry: WatchHistoryEntry) {
+        libraryStore.dismissFromContinueWatching(entry)
+    }
+
+    fun restoreToContinueWatching(entry: WatchHistoryEntry) {
+        libraryStore.restoreToContinueWatching(entry)
+    }
+
+    fun togglePinnedAnime(entry: PinnedAnimeEntry) {
+        libraryStore.togglePinnedAnime(entry)
+    }
+
+    fun unpinAnime(canonicalKey: String) {
+        libraryStore.unpinAnime(canonicalKey)
+    }
+
     // Stream Resolution & Playback
 
     fun resolveEpisode(
         episode: AnimeEpisode,
         animeOverride: AnimeSummary? = null,
         dubFilter: String? = episode.dubStatus,
-        seasonFilter: Int? = null
+        seasonFilter: Int? = null,
+        forceShowPicker: Boolean = false
     ) {
         val anime = animeOverride ?: localState.value.currentAnime ?: return
+        if (!forceShowPicker) {
+            playEpisodeAuto(
+                episode = episode,
+                anime = anime,
+                dubFilter = dubFilter ?: episode.dubStatus,
+                seasonFilter = seasonFilter
+            )
+            return
+        }
         viewModelScope.launch {
             localState.update {
                 it.copy(
@@ -2348,6 +2735,200 @@ class OtakuViewModel(
         }
     }
 
+    private fun currentCanonicalAnimeKey(anime: AnimeSummary): String {
+        val latest = localState.value
+        val anilistId = latest.animeDetails?.anilistId ?: latest.currentAniListMedia?.id
+        return EpisodeCompletionLogic.canonicalAnimeKey(
+            anilistId = anilistId,
+            sourceId = anime.sourceId,
+            animeId = anime.id
+        )
+    }
+
+    /**
+     * Normal automatic playback flow: navigates straight into the player, matches the saved
+     * last working server for this anime + source + sub/dub variant, and begins playback
+     * without showing the Choose a Stream sheet.
+     */
+    private fun playEpisodeAuto(
+        episode: AnimeEpisode,
+        anime: AnimeSummary,
+        dubFilter: String?,
+        seasonFilter: Int?
+    ) {
+        playEpisodeJob?.cancel()
+        val generation = ++playEpisodeGeneration
+        failedStreamUrlsForEpisode.clear()
+
+        val stateNow = localState.value
+        val animePrefs = libraryStore.getAnimePlaybackPrefs(anime.id)
+        val effectiveQuality = animePrefs.preferredQuality ?: stateNow.playerPrefs.preferredQuality
+        val globalPreferredHost = animePrefs.preferredServerHost ?: stateNow.playerPrefs.preferredServerHost
+        val canonicalKey = currentCanonicalAnimeKey(anime)
+        val savedServer = libraryStore.getLastWorkingServer(canonicalKey, anime.sourceId, dubFilter ?: episode.dubStatus)
+
+        localState.update { state ->
+            state.copy(
+                currentAnime = anime,
+                showStreamPicker = false,
+                activeEpisode = episode,
+                activeDubFilter = dubFilter ?: episode.dubStatus,
+                activeSeasonFilter = seasonFilter ?: state.activeSeasonFilter,
+                activeStream = null,
+                resolvedStreams = emptyList(),
+                resumePositionMs = 0L,
+                isSwitchingEpisode = true,
+                loadingEpisode = episode,
+                episodeLoadError = null,
+                failedEpisode = null,
+                streamResolutionError = null,
+                overlayStack = state.overlayStack.filterNot { o -> o == OtakuOverlay.PlayerRoute } + OtakuOverlay.PlayerRoute
+            )
+        }
+
+        playEpisodeJob = viewModelScope.launch {
+            try {
+                when (val res = router.resolveStreams(anime.sourceId, episode)) {
+                    is SourceResult.Success -> {
+                        if (generation != playEpisodeGeneration) return@launch
+                        if (res.data.isNotEmpty()) {
+                            cloudStreamManager.markSourceFunctional(anime.sourceId)
+                        }
+                        val best = com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerLogic.selectBestCandidate(
+                            candidates = res.data,
+                            savedServer = savedServer,
+                            preferredQuality = effectiveQuality,
+                            globalPreferredHost = globalPreferredHost
+                        )
+                        if (best != null) {
+                            val latest = localState.value
+                            val anilistId = latest.animeDetails?.anilistId ?: latest.currentAniListMedia?.id
+                            val resumeMs = libraryStore.getCanonicalResumePositionMs(
+                                animeId = anime.id,
+                                sourceId = anime.sourceId,
+                                episode = episode,
+                                anilistId = anilistId
+                            )
+                            localState.update {
+                                if (generation != playEpisodeGeneration) it
+                                else it.copy(
+                                    activeEpisode = episode,
+                                    activeDubFilter = dubFilter ?: it.activeDubFilter ?: episode.dubStatus,
+                                    resolvedStreams = res.data,
+                                    activeStream = best,
+                                    resumePositionMs = resumeMs,
+                                    isSwitchingEpisode = false,
+                                    loadingEpisode = null,
+                                    episodeLoadError = null,
+                                    failedEpisode = null,
+                                    streamResolutionError = null
+                                )
+                            }
+                        } else {
+                            val msg = "No playable streams found for ${episode.name}."
+                            localState.update {
+                                if (generation != playEpisodeGeneration) it
+                                else it.copy(
+                                    activeStream = null,
+                                    isSwitchingEpisode = false,
+                                    loadingEpisode = null,
+                                    episodeLoadError = msg,
+                                    failedEpisode = episode,
+                                    streamResolutionError = msg
+                                )
+                            }
+                        }
+                    }
+                    is SourceResult.Failure -> {
+                        if (generation != playEpisodeGeneration) return@launch
+                        val msg = res.error.message
+                        localState.update {
+                            if (generation != playEpisodeGeneration) it
+                            else it.copy(
+                                activeStream = null,
+                                isSwitchingEpisode = false,
+                                loadingEpisode = null,
+                                episodeLoadError = msg,
+                                failedEpisode = episode,
+                                streamResolutionError = msg
+                            )
+                        }
+                    }
+                }
+            } catch (ce: kotlinx.coroutines.CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                if (generation != playEpisodeGeneration) return@launch
+                val msg = e.message?.takeIf { it.isNotBlank() } ?: "Couldn't load ${episode.name}."
+                localState.update {
+                    if (generation != playEpisodeGeneration) it
+                    else it.copy(
+                        activeStream = null,
+                        isSwitchingEpisode = false,
+                        loadingEpisode = null,
+                        episodeLoadError = msg,
+                        failedEpisode = episode,
+                        streamResolutionError = msg
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Persists the last working playback server ONLY after playback reaches STATE_READY.
+     * Never overwrites per-anime source/provider links or saves temporary URLs/tokens.
+     */
+    fun onPlaybackStartedSuccessfully(episode: AnimeEpisode, stream: StreamCandidate) {
+        val stateNow = localState.value
+        val anime = stateNow.currentAnime ?: return
+        val dubVariant = stateNow.activeDubFilter ?: episode.dubStatus
+        val canonicalKey = currentCanonicalAnimeKey(anime)
+        libraryStore.saveLastWorkingServer(
+            canonicalAnimeKey = canonicalKey,
+            sourceId = anime.sourceId,
+            dubStatus = dubVariant,
+            stream = stream
+        )
+    }
+
+    /**
+     * Attempts a bounded automatic fallback to the next eligible compatible stream when the
+     * active stream fails. Never overwrites the saved last working server on failure.
+     */
+    fun recoverFromPlaybackError(failedStream: StreamCandidate, currentPositionMs: Long): Boolean {
+        val stateNow = localState.value
+        val anime = stateNow.currentAnime ?: return false
+        val episode = stateNow.activeEpisode ?: return false
+        val failedUrl = failedStream.url.trim()
+        if (failedUrl.isNotBlank()) {
+            failedStreamUrlsForEpisode += failedUrl
+        }
+        if (failedStreamUrlsForEpisode.size >= com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerLogic.MAX_AUTO_FALLBACK_ATTEMPTS) {
+            return false
+        }
+        val animePrefs = libraryStore.getAnimePlaybackPrefs(anime.id)
+        val effectiveQuality = animePrefs.preferredQuality ?: stateNow.playerPrefs.preferredQuality
+        val globalPreferredHost = animePrefs.preferredServerHost ?: stateNow.playerPrefs.preferredServerHost
+        val next = com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerLogic.selectBestCandidate(
+            candidates = stateNow.resolvedStreams,
+            savedServer = null,
+            preferredQuality = effectiveQuality,
+            globalPreferredHost = globalPreferredHost,
+            excludedUrls = failedStreamUrlsForEpisode
+        ) ?: return false
+
+        localState.update {
+            it.copy(
+                activeStream = next,
+                resumePositionMs = currentPositionMs.coerceAtLeast(it.resumePositionMs),
+                episodeLoadError = null,
+                failedEpisode = null
+            )
+        }
+        return true
+    }
+
     fun resumeHistoryEntry(entry: WatchHistoryEntry) {
         val anime = entry.toAnimeSummary()
         val episode = entry.toAnimeEpisode()
@@ -2374,6 +2955,7 @@ class OtakuViewModel(
         playEpisodeJob?.cancel()
         playEpisodeJob = null
         playEpisodeGeneration++
+        failedStreamUrlsForEpisode.clear()
         val stateNow = localState.value
         val anime = stateNow.currentAnime
         val anilistId = stateNow.animeDetails?.anilistId ?: stateNow.currentAniListMedia?.id
@@ -2457,10 +3039,17 @@ class OtakuViewModel(
         // Cancel any in-flight episode resolution so rapid switching never leaves stale results.
         playEpisodeJob?.cancel()
         val generation = ++playEpisodeGeneration
+        failedStreamUrlsForEpisode.clear()
 
         val animePrefs = libraryStore.getAnimePlaybackPrefs(anime.id)
         val effectiveQuality = animePrefs.preferredQuality ?: state.playerPrefs.preferredQuality
         val effectiveServer = animePrefs.preferredServerHost ?: state.playerPrefs.preferredServerHost
+        val canonicalKey = currentCanonicalAnimeKey(anime)
+        val savedServer = libraryStore.getLastWorkingServer(
+            canonicalAnimeKey = canonicalKey,
+            sourceId = anime.sourceId,
+            dubStatus = state.activeDubFilter ?: target.dubStatus
+        )
 
         // Immediately stop previous playback and clear stale stream/duration/progress state.
         localState.update {
@@ -2486,12 +3075,12 @@ class OtakuViewModel(
                         if (res.data.isNotEmpty()) {
                             cloudStreamManager.markSourceFunctional(anime.sourceId)
                         }
-                        val grouped = com.jeiziproductions.yipyip.otaku.ui.stream.StreamGrouping.group(
-                            res.data,
-                            effectiveQuality,
-                            effectiveServer
+                        val best = com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerLogic.selectBestCandidate(
+                            candidates = res.data,
+                            savedServer = savedServer,
+                            preferredQuality = effectiveQuality,
+                            globalPreferredHost = effectiveServer
                         )
-                        val best = grouped.recommended?.candidate ?: res.data.firstOrNull()
                         if (best != null) {
                             val latest = localState.value
                             val anilistId = latest.animeDetails?.anilistId ?: latest.currentAniListMedia?.id
@@ -2718,10 +3307,17 @@ class OtakuViewModel(
         val anime = state.currentAnime ?: return
         playEpisodeJob?.cancel()
         val generation = ++playEpisodeGeneration
+        failedStreamUrlsForEpisode.clear()
 
         val animePrefs = libraryStore.getAnimePlaybackPrefs(anime.id)
         val effectiveQuality = animePrefs.preferredQuality ?: state.playerPrefs.preferredQuality
         val effectiveServer = animePrefs.preferredServerHost ?: state.playerPrefs.preferredServerHost
+        val canonicalKey = currentCanonicalAnimeKey(anime)
+        val savedServer = libraryStore.getLastWorkingServer(
+            canonicalAnimeKey = canonicalKey,
+            sourceId = anime.sourceId,
+            dubStatus = state.activeDubFilter ?: target.dubStatus
+        )
 
         localState.update {
             it.copy(
@@ -2741,12 +3337,12 @@ class OtakuViewModel(
                 when (val res = router.resolveStreams(anime.sourceId, target)) {
                     is SourceResult.Success -> {
                         if (generation != playEpisodeGeneration) return@launch
-                        val grouped = com.jeiziproductions.yipyip.otaku.ui.stream.StreamGrouping.group(
-                            res.data,
-                            effectiveQuality,
-                            effectiveServer
+                        val best = com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerLogic.selectBestCandidate(
+                            candidates = res.data,
+                            savedServer = savedServer,
+                            preferredQuality = effectiveQuality,
+                            globalPreferredHost = effectiveServer
                         )
-                        val best = grouped.recommended?.candidate ?: res.data.firstOrNull()
                         if (best != null) {
                             val latest = localState.value
                             val anilistId = latest.animeDetails?.anilistId ?: latest.currentAniListMedia?.id

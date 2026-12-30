@@ -1,12 +1,17 @@
 package com.jeiziproductions.yipyip.otaku.ui.components
 
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -50,13 +55,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -71,9 +82,13 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil3.compose.AsyncImage
+import coil3.request.ImageRequest
+import coil3.request.crossfade
 import com.jeiziproductions.yipyip.otaku.R
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMotion
+import com.jeiziproductions.yipyip.otaku.ui.theme.rememberReducedMotionEnabled
 
 enum class OtakuTab(val label: String, val icon: ImageVector) {
     HOME("Home", OtakuIcons.Home),
@@ -93,7 +108,9 @@ enum class OtakuPosterVariant {
 @Composable
 fun OtakuBrandMark(
     modifier: Modifier = Modifier,
-    titleStyle: TextStyle = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 34.sp)
+    titleStyle: TextStyle = MaterialTheme.typography.headlineMedium.copy(fontSize = 28.sp, lineHeight = 34.sp),
+    hideLogo: Boolean = false,
+    onLogoBoundsInRoot: ((Rect) -> Unit)? = null
 ) {
     Row(
         modifier = modifier,
@@ -103,7 +120,18 @@ fun OtakuBrandMark(
         Image(
             painter = painterResource(id = R.drawable.ic_yipyip_otaku),
             contentDescription = "Yipyip Otaku logo",
-            modifier = Modifier.size(28.dp)
+            modifier = Modifier
+                .size(28.dp)
+                .alpha(if (hideLogo) 0f else 1f)
+                .then(
+                    if (onLogoBoundsInRoot != null) {
+                        Modifier.onGloballyPositioned { coords ->
+                            onLogoBoundsInRoot(coords.boundsInRoot())
+                        }
+                    } else {
+                        Modifier
+                    }
+                )
         )
         Text(
             text = "Yipyip Otaku",
@@ -844,6 +872,7 @@ fun OtakuSearchShortcut(
 
 /**
  * Compact icon-only floating rounded navigation dock (58dp height, 22dp icons, no labels).
+ * Uses a single sliding pill indicator that smoothly tracks the active destination.
  */
 @Composable
 fun OtakuBottomNavBar(
@@ -851,6 +880,14 @@ fun OtakuBottomNavBar(
     onSelectTab: (OtakuTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val reducedMotion = rememberReducedMotionEnabled()
+    val tabs = OtakuTab.entries
+    val selectedIndex = tabs.indexOf(selectedTab).coerceAtLeast(0)
+    val indicatorWidth = 60.dp
+    val indicatorHeight = 42.dp
+    val indicatorDuration = OtakuMotion.durationOrZero(OtakuMotion.NavIndicatorMs, reducedMotion)
+    val colorDuration = OtakuMotion.durationOrZero(OtakuMotion.FastMs, reducedMotion)
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -865,52 +902,90 @@ fun OtakuBottomNavBar(
             shadowElevation = 8.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Row(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(OtakuMetrics.NavBarHeight)
                     .padding(horizontal = OtakuMetrics.Space8),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
+                contentAlignment = Alignment.CenterStart
             ) {
-                OtakuTab.entries.forEach { tab ->
-                    val isSelected = tab == selectedTab
-                    val pillColor by animateColorAsState(
-                        targetValue = if (isSelected) OtakuColors.SurfaceHighlight else Color.Transparent,
-                        animationSpec = tween(150),
-                        label = "nav_pill"
-                    )
-                    val iconTint by animateColorAsState(
-                        targetValue = if (isSelected) OtakuColors.TextPrimary else OtakuColors.TextMuted,
-                        animationSpec = tween(150),
-                        label = "nav_tint"
-                    )
-                    Box(
-                        modifier = Modifier
-                            .size(width = 60.dp, height = 42.dp)
-                            .clip(CircleShape)
-                            .background(pillColor)
-                            .semantics {
-                                contentDescription = tab.label
-                                selected = isSelected
+                val slotWidth = maxWidth / tabs.size
+                val targetOffsetX = (slotWidth * selectedIndex) + ((slotWidth - indicatorWidth) / 2f)
+                val indicatorOffsetX by animateDpAsState(
+                    targetValue = targetOffsetX.coerceAtLeast(0.dp),
+                    animationSpec = if (reducedMotion) {
+                        snap()
+                    } else {
+                        tween(durationMillis = indicatorDuration, easing = OtakuMotion.EmphasizedDecelerate)
+                    },
+                    label = "nav_indicator_offset"
+                )
+
+                // Single sliding monochrome indicator pill anchored behind the icons
+                Box(
+                    modifier = Modifier
+                        .graphicsLayer { translationX = indicatorOffsetX.toPx() }
+                        .size(width = indicatorWidth, height = indicatorHeight)
+                        .clip(CircleShape)
+                        .background(OtakuColors.SurfaceHighlight)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEach { tab ->
+                        val isSelected = tab == selectedTab
+                        val iconTint by animateColorAsState(
+                            targetValue = if (isSelected) OtakuColors.TextPrimary else OtakuColors.TextMuted,
+                            animationSpec = tween(durationMillis = colorDuration, easing = OtakuMotion.StandardEasing),
+                            label = "nav_tint"
+                        )
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isSelected && !reducedMotion) 1.06f else 1f,
+                            animationSpec = if (reducedMotion) {
+                                snap()
+                            } else {
+                                tween(durationMillis = indicatorDuration, easing = OtakuMotion.EmphasizedDecelerate)
+                            },
+                            label = "nav_scale"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxSize()
+                                .semantics {
+                                    contentDescription = tab.label
+                                    selected = isSelected
+                                }
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Tab
+                                ) { onSelectTab(tab) },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            val iconModifier = Modifier
+                                .size(OtakuMetrics.IconNav)
+                                .graphicsLayer {
+                                    scaleX = iconScale
+                                    scaleY = iconScale
+                                }
+                            if (tab == OtakuTab.YIPYIP) {
+                                Icon(
+                                    painter = painterResource(id = R.drawable.ic_yipyip_otaku),
+                                    contentDescription = tab.label,
+                                    tint = iconTint,
+                                    modifier = iconModifier
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = tab.icon,
+                                    contentDescription = tab.label,
+                                    tint = iconTint,
+                                    modifier = iconModifier
+                                )
                             }
-                            .clickable(role = Role.Tab) { onSelectTab(tab) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (tab == OtakuTab.YIPYIP) {
-                            Icon(
-                                painter = painterResource(id = R.drawable.ic_yipyip_otaku),
-                                contentDescription = tab.label,
-                                tint = iconTint,
-                                modifier = Modifier.size(OtakuMetrics.IconNav)
-                            )
-                        } else {
-                            Icon(
-                                imageVector = tab.icon,
-                                contentDescription = tab.label,
-                                tint = iconTint,
-                                modifier = Modifier.size(OtakuMetrics.IconNav)
-                            )
                         }
                     }
                 }
@@ -987,6 +1062,7 @@ fun OtakuPosterPlaceholder(
     )
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun OtakuPosterCard(
     title: String,
@@ -996,6 +1072,8 @@ fun OtakuPosterCard(
     progressFraction: Float? = null,
     variant: OtakuPosterVariant = OtakuPosterVariant.STANDARD,
     onClick: () -> Unit,
+    onLongClick: (() -> Unit)? = null,
+    onLongClickLabel: String? = null,
     modifier: Modifier = Modifier
 ) {
     val cornerRadius = when (variant) {
@@ -1011,7 +1089,17 @@ fun OtakuPosterCard(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(cornerRadius))
-            .clickable(onClick = onClick)
+            .then(
+                if (onLongClick != null) {
+                    Modifier.combinedClickable(
+                        onClick = onClick,
+                        onLongClick = onLongClick,
+                        onLongClickLabel = onLongClickLabel
+                    )
+                } else {
+                    Modifier.clickable(onClick = onClick)
+                }
+            )
     ) {
         Box(
             modifier = Modifier
@@ -1022,8 +1110,16 @@ fun OtakuPosterCard(
                 .border(0.6.dp, OtakuColors.Border, RoundedCornerShape(cornerRadius))
         ) {
             if (!posterUrl.isNullOrBlank()) {
+                val context = LocalContext.current
+                val reducedMotion = rememberReducedMotionEnabled()
+                val imageRequest = remember(context, posterUrl, reducedMotion) {
+                    ImageRequest.Builder(context)
+                        .data(posterUrl)
+                        .crossfade(OtakuMotion.durationOrZero(OtakuMotion.ArtworkMs, reducedMotion))
+                        .build()
+                }
                 AsyncImage(
-                    model = posterUrl,
+                    model = imageRequest,
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -1182,6 +1278,34 @@ fun OtakuErrorBanner(
             }
         }
     }
+}
+
+/**
+ * Non-interactive top gradient scrim for immersive scrollable screens whose artwork
+ * extends behind the transparent status bar. Keeps status icons readable without
+ * introducing a harsh solid header or expensive real-time blur.
+ */
+@Composable
+fun OtakuTopVignette(
+    modifier: Modifier = Modifier,
+    extraHeight: Dp = 132.dp
+) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(
+                Brush.verticalGradient(
+                    0.0f to Color.Black.copy(alpha = 0.94f),
+                    0.24f to Color.Black.copy(alpha = 0.82f),
+                    0.48f to Color.Black.copy(alpha = 0.56f),
+                    0.70f to Color.Black.copy(alpha = 0.28f),
+                    0.88f to Color.Black.copy(alpha = 0.08f),
+                    1.0f to Color.Transparent
+                )
+            )
+            .statusBarsPadding()
+            .height(extraHeight)
+    )
 }
 
 fun formatDurationMs(ms: Long): String {

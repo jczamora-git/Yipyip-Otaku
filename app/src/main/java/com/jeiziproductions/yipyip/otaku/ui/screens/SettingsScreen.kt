@@ -1,8 +1,10 @@
 package com.jeiziproductions.yipyip.otaku.ui.screens
 
+import androidx.activity.compose.BackHandler
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,29 +16,40 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import com.jeiziproductions.yipyip.otaku.BuildConfig
+import com.jeiziproductions.yipyip.otaku.R
 import com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
 import com.jeiziproductions.yipyip.otaku.core.library.PlayerPreferences
 import com.jeiziproductions.yipyip.otaku.core.library.PreferredAnimeVersion
@@ -51,6 +64,7 @@ import com.jeiziproductions.yipyip.otaku.ui.components.OtakuOutlinedButton
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPageHeader
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPrimaryButton
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSearchField
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSegmentedControl
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSelectionRow
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSwitch
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
@@ -62,15 +76,23 @@ private enum class DestructiveSettingAction {
     CLEAR_METADATA_CACHE
 }
 
+private enum class SettingsCategory(val title: String, val subtitle: String) {
+    PLAYBACK_AUDIO("Playback & Audio", "Speed, autoplay, watched & volume boost"),
+    DOWNLOADS("Downloads", "Location, Wi-Fi & parallel limit"),
+    RECOMMENDATIONS("Recommendations", "Personalization & feedback"),
+    NOTIFICATIONS_REMINDERS("Notifications & Reminders", "Watchlist alerts & thresholds"),
+    DEVELOPER("Developer Options", "Diagnostics & logs");
+
+    companion object {
+        fun fromSectionName(section: String): SettingsCategory? =
+            entries.firstOrNull { it.title.equals(section, ignoreCase = true) }
+    }
+}
+
 /**
- * Subpage Settings screen accessed via Yipyip > App Settings:
- * 1. Playback
- * 2. Subtitles
- * 3. Extensions & Sources
- * 4. Library & Data (with confirmations for destructive actions)
- * 5. Help & Guides
- * 6. About
- * 7. Developer Options (hidden by default; unlocked via 7 taps on version in About)
+ * Focused category-based Settings screen accessed via Yipyip > App Settings.
+ * Keeps management actions (Extensions, Data, Storage Usage, Updates, About & Help)
+ * consolidated in their respective hub destinations without duplication.
  */
 @Composable
 fun SettingsScreen(
@@ -96,6 +118,8 @@ fun SettingsScreen(
     onSetSurpriseRecs: (Boolean) -> Unit = {},
     onUndoRejectedRec: (Int) -> Unit = {},
     onClearRecFeedback: () -> Unit = {},
+    onRestoreHiddenGroup: (Int) -> Unit = {},
+    onOpenRecommendations: () -> Unit = {},
     onSetReminderNotifications: (Boolean) -> Unit = {},
     onSetReminderWatchingDays: (Int) -> Unit = {},
     onSetReminderPlanToWatchDays: (Int) -> Unit = {},
@@ -107,20 +131,35 @@ fun SettingsScreen(
     downloadStats: com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageStats =
         com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageStats(),
     onUpdateDownloadPrefs: (com.jeiziproductions.yipyip.otaku.core.downloads.DownloadPreferences) -> Unit = {},
-    onCustomDownloadFolderPicked: (android.net.Uri) -> Unit = {}
+    onCustomDownloadFolderPicked: (android.net.Uri) -> Unit = {},
+    initialCategoryName: String? = null
 ) {
     val context = LocalContext.current
     val prefs = state.playerPrefs
     val speeds = listOf(0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f)
-    var searchQuery by remember { mutableStateOf("") }
+    var activeCategoryName by rememberSaveable(initialCategoryName) { mutableStateOf(initialCategoryName) }
+    val activeCategory = remember(activeCategoryName, prefs.developerModeEnabled) {
+        val cat = activeCategoryName?.let { name -> SettingsCategory.entries.firstOrNull { it.name == name } }
+        if (cat == SettingsCategory.DEVELOPER && !prefs.developerModeEnabled) null else cat
+    }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
     var highlightedId by remember { mutableStateOf<String?>(null) }
-    var showSpeedPicker by remember { mutableStateOf(false) }
-    var showThresholdPicker by remember { mutableStateOf(false) }
+
+    val openedDirectlyToCategory = initialCategoryName != null
+    BackHandler(enabled = (activeCategory != null && !openedDirectlyToCategory) || searchQuery.isNotEmpty()) {
+        if (searchQuery.isNotEmpty()) {
+            searchQuery = ""
+            highlightedId = null
+        } else {
+            activeCategoryName = null
+            highlightedId = null
+        }
+    }
     var showVersionPicker by remember { mutableStateOf(false) }
+    var showSubtitlesSheet by remember { mutableStateOf(false) }
     var showSubtitleLangPicker by remember { mutableStateOf(false) }
     var showSourcePicker by remember { mutableStateOf(false) }
     var showDownloadLocationPicker by remember { mutableStateOf(false) }
-    var showParallelDownloadsPicker by remember { mutableStateOf(false) }
     val customFolderLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
         contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocumentTree()
     ) { uri ->
@@ -129,9 +168,7 @@ fun SettingsScreen(
         }
     }
     var showManageRecsSheet by remember { mutableStateOf(false) }
-    var showWatchingDaysPicker by remember { mutableStateOf(false) }
-    var showPtwDaysPicker by remember { mutableStateOf(false) }
-    var showFrequencyPicker by remember { mutableStateOf(false) }
+    var showHiddenGroupsSheet by remember { mutableStateOf(false) }
     var pendingConfirm by remember { mutableStateOf<DestructiveSettingAction?>(null) }
     val q = searchQuery.trim()
     val isSearching = q.isNotEmpty()
@@ -150,6 +187,7 @@ fun SettingsScreen(
     val showAutoMark = show(SettingsDestination.AUTO_MARK_WATCHED)
     val showThreshold = show(SettingsDestination.COMPLETION_THRESHOLD)
     val showPreferredVersion = show(SettingsDestination.PREFERRED_ANIME_VERSION)
+    val showVolumeBoost = show(SettingsDestination.VOLUME_BOOST)
     val showPreferredSource = show(SettingsDestination.PREFERRED_STREAMING_SOURCE)
     val showPreferredSubLang = show(SettingsDestination.PREFERRED_SUBTITLE_LANGUAGE)
     val showSubtitles = show(SettingsDestination.SUBTITLE_APPEARANCE)
@@ -191,9 +229,34 @@ fun SettingsScreen(
     fun handleSearchJump(dest: SettingsDestination, id: String) {
         highlightedId = id
         when (dest) {
-            SettingsDestination.PLAYBACK_SPEED -> showSpeedPicker = true
-            SettingsDestination.COMPLETION_THRESHOLD -> showThresholdPicker = true
+            SettingsDestination.PREFERRED_STREAMING_SOURCE -> {
+                searchQuery = ""
+                showSourcePicker = true
+                return
+            }
+            SettingsDestination.PREFERRED_SUBTITLE_LANGUAGE -> {
+                searchQuery = ""
+                showSubtitleLangPicker = true
+                return
+            }
+            SettingsDestination.SUBTITLE_APPEARANCE -> {
+                searchQuery = ""
+                onOpenSubtitleSettings()
+                return
+            }
+            else -> Unit
+        }
+        val targetCat = SettingsSearchIndex.categorySectionFor(dest)
+            ?.let { SettingsCategory.fromSectionName(it) }
+        if (targetCat != null) {
+            searchQuery = ""
+            activeCategoryName = targetCat.name
+        }
+        when (dest) {
+            SettingsDestination.PLAYBACK_SPEED,
+            SettingsDestination.COMPLETION_THRESHOLD -> Unit
             SettingsDestination.PREFERRED_ANIME_VERSION -> showVersionPicker = true
+            SettingsDestination.VOLUME_BOOST -> onUpdatePlayerPrefs(prefs.copy(volumeBoostEnabled = !prefs.volumeBoostEnabled))
             SettingsDestination.PREFERRED_STREAMING_SOURCE -> showSourcePicker = true
             SettingsDestination.PREFERRED_SUBTITLE_LANGUAGE -> showSubtitleLangPicker = true
             SettingsDestination.SUBTITLE_APPEARANCE -> onOpenSubtitleSettings()
@@ -207,22 +270,16 @@ fun SettingsScreen(
             SettingsDestination.DOWNLOAD_WIFI_ONLY -> {
                 onUpdateDownloadPrefs(downloadPrefs.copy(wifiOnly = !downloadPrefs.wifiOnly))
             }
-            SettingsDestination.DOWNLOAD_PARALLEL_LIMIT -> showParallelDownloadsPicker = true
-            SettingsDestination.DOWNLOAD_STORAGE_USAGE -> {
-                Toast.makeText(
-                    context,
-                    "${com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(downloadStats.totalDownloadedBytes)} used · ${com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(downloadStats.availableDeviceBytes)} free",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
+            SettingsDestination.DOWNLOAD_PARALLEL_LIMIT -> Unit
+            SettingsDestination.DOWNLOAD_STORAGE_USAGE -> Unit
             SettingsDestination.MANAGE_LIBRARY -> onOpenLibrary()
             SettingsDestination.CLEAR_SEARCH_HISTORY -> pendingConfirm = DestructiveSettingAction.CLEAR_SEARCH_HISTORY
             SettingsDestination.CLEAR_WATCH_HISTORY -> pendingConfirm = DestructiveSettingAction.CLEAR_WATCH_HISTORY
             SettingsDestination.CLEAR_METADATA_CACHE -> pendingConfirm = DestructiveSettingAction.CLEAR_METADATA_CACHE
             SettingsDestination.MANAGE_RECOMMENDATIONS -> showManageRecsSheet = true
-            SettingsDestination.WATCHING_REMINDER_THRESHOLD -> showWatchingDaysPicker = true
-            SettingsDestination.PLAN_TO_WATCH_REMINDER_THRESHOLD -> showPtwDaysPicker = true
-            SettingsDestination.REMINDER_FREQUENCY -> showFrequencyPicker = true
+            SettingsDestination.WATCHING_REMINDER_THRESHOLD,
+            SettingsDestination.PLAN_TO_WATCH_REMINDER_THRESHOLD,
+            SettingsDestination.REMINDER_FREQUENCY -> Unit
             SettingsDestination.CHECK_UPDATES -> onCheckForUpdates()
             SettingsDestination.HELP_GETTING_STARTED -> onOpenHelp(HelpTopic.GETTING_STARTED)
             SettingsDestination.HELP_PLAYER_GESTURES -> onOpenHelp(HelpTopic.PLAYER_GESTURES)
@@ -236,6 +293,7 @@ fun SettingsScreen(
             SettingsDestination.BACKEND_TESTING -> onOpenDiagnostics()
             SettingsDestination.DISABLE_DEVELOPER_MODE -> {
                 onDisableDeveloperMode()
+                activeCategoryName = null
                 Toast.makeText(context, "Developer mode disabled", Toast.LENGTH_SHORT).show()
             }
             SettingsDestination.AUTOPLAY,
@@ -244,9 +302,7 @@ fun SettingsScreen(
             SettingsDestination.SURPRISE_RECOMMENDATIONS,
             SettingsDestination.WATCHLIST_NOTIFICATIONS,
             SettingsDestination.AUTO_CHECK_UPDATES,
-            SettingsDestination.INSTALLED_VERSION -> {
-                searchQuery = ""
-            }
+            SettingsDestination.INSTALLED_VERSION -> Unit
         }
     }
 
@@ -255,35 +311,47 @@ fun SettingsScreen(
             .fillMaxSize()
             .background(OtakuColors.Background),
         contentPadding = PaddingValues(bottom = OtakuMetrics.Space32),
-        verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space20)
+        verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space16)
     ) {
         item(key = "settings_header") {
             Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)) {
-                OtakuPageHeader(title = "Settings", onBack = onBack)
-                OtakuSearchField(
-                    value = searchQuery,
-                    onValueChange = {
-                        searchQuery = it
-                        highlightedId = null
-                    },
-                    placeholder = "Search settings...",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                OtakuPageHeader(
+                    title = activeCategory?.title ?: "Settings",
+                    onBack = {
+                        if (activeCategory != null && !openedDirectlyToCategory) {
+                            activeCategoryName = null
+                            highlightedId = null
+                        } else {
+                            onBack()
+                        }
+                    }
                 )
+                if (activeCategory == null) {
+                    OtakuSearchField(
+                        value = searchQuery,
+                        onValueChange = {
+                            searchQuery = it
+                            highlightedId = null
+                        },
+                        placeholder = "Search settings...",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    )
+                }
             }
         }
 
-        if (isSearching && searchResults.isEmpty()) {
+        if (activeCategory == null && isSearching && searchResults.isEmpty()) {
             item(key = "settings_empty") {
                 OtakuEmptyState(
                     title = "No matching settings",
-                    description = "Try searching for playback, subtitles, extensions, library, updates, or help.",
+                    description = "Try searching for playback, audio, subtitles, provider, downloads, or reminders.",
                     icon = OtakuIcons.Search,
                     modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                 )
             }
         }
 
-        if (isSearching && searchResults.isNotEmpty()) {
+        if (activeCategory == null && isSearching && searchResults.isNotEmpty()) {
             item(key = "settings_search_results") {
                 SettingsGroup(
                     title = "SEARCH RESULTS (${searchResults.size})",
@@ -295,6 +363,7 @@ fun SettingsScreen(
                             SettingsDestination.PLAYBACK_SPEED -> "${prefs.defaultSpeed}x"
                             SettingsDestination.COMPLETION_THRESHOLD -> "${prefs.watchedThresholdPercent}%"
                             SettingsDestination.PREFERRED_ANIME_VERSION -> prefs.preferredAnimeVersion.label
+                            SettingsDestination.VOLUME_BOOST -> if (prefs.volumeBoostEnabled) "On" else "Off"
                             SettingsDestination.PREFERRED_STREAMING_SOURCE -> com.jeiziproductions.yipyip.otaku.core.matching.SourcePriorityLogic.resolvePreferredLabel(
                                 prefs.preferredStreamingSourceId,
                                 state.animeSources
@@ -305,7 +374,6 @@ fun SettingsScreen(
                             SettingsDestination.DOWNLOAD_LOCATION -> downloadPrefs.storageLocation.label
                             SettingsDestination.DOWNLOAD_WIFI_ONLY -> if (downloadPrefs.wifiOnly) "On" else "Off"
                             SettingsDestination.DOWNLOAD_PARALLEL_LIMIT -> "${downloadPrefs.parallelDownloads}"
-                            SettingsDestination.DOWNLOAD_STORAGE_USAGE -> com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(downloadStats.totalDownloadedBytes)
                             SettingsDestination.AUTOPLAY -> if (prefs.autoPlayNext) "On" else "Off"
                             SettingsDestination.AUTO_MARK_WATCHED -> if (prefs.autoMarkWatched) "On" else "Off"
                             SettingsDestination.PERSONALIZED_RECOMMENDATIONS -> if (state.recommendationPrefs.personalizedEnabled) "On" else "Off"
@@ -314,8 +382,6 @@ fun SettingsScreen(
                             SettingsDestination.WATCHING_REMINDER_THRESHOLD -> "${state.reminderPrefs.watchingThresholdDays}d"
                             SettingsDestination.PLAN_TO_WATCH_REMINDER_THRESHOLD -> "${state.reminderPrefs.planToWatchThresholdDays}d"
                             SettingsDestination.REMINDER_FREQUENCY -> "Every ${state.reminderPrefs.frequencyDays}d"
-                            SettingsDestination.AUTO_CHECK_UPDATES -> if (autoCheckUpdates) "On" else "Off"
-                            SettingsDestination.INSTALLED_VERSION -> "v${BuildConfig.VERSION_NAME}"
                             else -> null
                         }
                         SettingsRow(
@@ -332,179 +398,312 @@ fun SettingsScreen(
             return@LazyColumn
         }
 
-        // 1. PLAYBACK
-        if (showSpeed || showAutoplay || showAutoMark || showThreshold || showPreferredVersion) {
-            item(key = "sec_playback") {
-                SettingsGroup(
-                    title = "PLAYBACK",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+        // Settings Home: Mochy-inspired monochrome AMOLED bento layout
+        if (activeCategory == null) {
+            val shortSubLang = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic
+                .displayNameForCode(prefs.preferredSubtitleLanguage)
+            val shortDlLocation = when (downloadPrefs.storageLocation) {
+                com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.PUBLIC_DOWNLOADS -> "Downloads"
+                com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.APP_STORAGE -> "App"
+                com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.MOVIES_GALLERY -> "Movies"
+                com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.CUSTOM_FOLDER -> "Custom"
+            }
+            val preferredSourceLabel = com.jeiziproductions.yipyip.otaku.core.matching.SourcePriorityLogic
+                .resolvePreferredLabel(prefs.preferredStreamingSourceId, state.animeSources)
+
+            item(key = "settings_section_experience") {
+                Column(
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
                 ) {
-                    var rendered = false
-                    if (showSpeed) {
-                        SettingsRow(
-                            icon = OtakuIcons.Play,
-                            title = "Default Playback Speed",
-                            trailingValue = "${prefs.defaultSpeed}x",
-                            onClick = { showSpeedPicker = true }
-                        )
-                        rendered = true
-                    }
-                    if (showAutoplay) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsSwitchRow(
-                            icon = OtakuIcons.SkipNext,
-                            title = "Autoplay Next Episode",
-                            subtitle = "Continue after an episode ends",
-                            checked = prefs.autoPlayNext,
-                            onCheckedChange = { checked ->
-                                onUpdatePlayerPrefs(prefs.copy(autoPlayNext = checked))
-                            }
-                        )
-                        rendered = true
-                    }
-                    if (showAutoMark) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsSwitchRow(
-                            icon = OtakuIcons.Check,
-                            title = "Auto-mark Episodes as Watched",
-                            subtitle = "Mark watched when reaching threshold",
-                            checked = prefs.autoMarkWatched,
-                            onCheckedChange = { checked ->
-                                onUpdatePlayerPrefs(prefs.copy(autoMarkWatched = checked))
-                            }
-                        )
-                        rendered = true
-                    }
-                    if (showThreshold) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.History,
-                            title = "Completion Threshold",
-                            subtitle = "Progress needed to mark watched",
-                            trailingValue = "${prefs.watchedThresholdPercent}%",
-                            onClick = { showThresholdPicker = true }
-                        )
-                        rendered = true
-                    }
-                    if (showPreferredVersion) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
+                    SettingsSectionLabel("YOUR EXPERIENCE")
+                    SettingsFeaturedPlaybackCard(
+                        speedLabel = "${prefs.defaultSpeed}x",
+                        versionLabel = prefs.preferredAnimeVersion.label,
+                        boostEnabled = prefs.volumeBoostEnabled,
+                        onClick = { activeCategoryName = SettingsCategory.PLAYBACK_AUDIO.name }
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
+                    ) {
+                        SettingsBentoTile(
                             icon = OtakuIcons.Subtitles,
-                            title = "Preferred Anime Version",
-                            subtitle = "Default to Subbed or Dubbed when available",
-                            trailingValue = prefs.preferredAnimeVersion.label,
-                            onClick = { showVersionPicker = true }
+                            title = "Subtitles",
+                            summary = shortSubLang,
+                            onClick = { showSubtitlesSheet = true },
+                            modifier = Modifier.weight(1f)
+                        )
+                        SettingsBentoTile(
+                            icon = OtakuIcons.Download,
+                            title = "Downloads",
+                            summary = if (downloadPrefs.wifiOnly) "$shortDlLocation · Wi-Fi" else shortDlLocation,
+                            onClick = { activeCategoryName = SettingsCategory.DOWNLOADS.name },
+                            modifier = Modifier.weight(1f)
                         )
                     }
                 }
             }
-        }
 
-        // 3. SUBTITLES
-        if (showSubtitles || showPreferredSubLang) {
-            item(key = "sec_subtitles") {
-                SettingsGroup(
-                    title = "SUBTITLES",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+            item(key = "settings_section_personalization") {
+                Column(
+                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal),
+                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
                 ) {
-                    var rendered = false
-                    if (showPreferredSubLang) {
-                        SettingsRow(
-                            icon = OtakuIcons.Subtitles,
-                            title = "Preferred Subtitle Language",
-                            subtitle = "Falls back to English when unavailable",
-                            trailingValue = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.displayNameForCode(
-                                prefs.preferredSubtitleLanguage
-                            ),
-                            onClick = { showSubtitleLangPicker = true }
+                    SettingsSectionLabel("PERSONALIZATION")
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)
+                    ) {
+                        SettingsBentoTile(
+                            icon = OtakuIcons.Sparkle,
+                            title = "Recommendations",
+                            summary = if (state.recommendationPrefs.personalizedEnabled) "Personalized" else "Off",
+                            onClick = { activeCategoryName = SettingsCategory.RECOMMENDATIONS.name },
+                            modifier = Modifier.weight(1f)
                         )
-                        rendered = true
-                    }
-                    if (showSubtitles) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.Subtitles,
-                            title = "Subtitle Appearance",
-                            subtitle = "Position, size, font, colors & styling",
-                            onClick = onOpenSubtitleSettings
+                        SettingsBentoTile(
+                            icon = OtakuIcons.Bell,
+                            title = "Reminders",
+                            summary = if (state.reminderPrefs.notificationsEnabled) "Alerts on" else "Off",
+                            onClick = { activeCategoryName = SettingsCategory.NOTIFICATIONS_REMINDERS.name },
+                            modifier = Modifier.weight(1f)
                         )
                     }
-                }
-            }
-        }
-
-        // 4. EXTENSIONS & SOURCES
-        if (showPreferredSource || showManageExt || showRestoreExt || showSourceHelp) {
-            item(key = "sec_extensions") {
-                SettingsGroup(
-                    title = "EXTENSIONS & SOURCES",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                ) {
-                    var rendered = false
-                    if (showPreferredSource) {
+                    Surface(
+                        color = OtakuColors.Surface,
+                        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                        border = BorderStroke(0.7.dp, OtakuColors.Border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(OtakuMetrics.CardRadius))
+                            .clickable { showSourcePicker = true }
+                    ) {
                         SettingsRow(
                             icon = OtakuIcons.Extensions,
                             title = "Preferred Streaming Source",
                             subtitle = "Automatic priority or default provider",
-                            trailingValue = com.jeiziproductions.yipyip.otaku.core.matching.SourcePriorityLogic.resolvePreferredLabel(
-                                prefs.preferredStreamingSourceId,
-                                state.animeSources
-                            ),
-                            onClick = { showSourcePicker = true }
-                        )
-                        rendered = true
-                    }
-                    if (showManageExt) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.Extensions,
-                            title = "Manage Extensions",
-                            subtitle = "${state.repositories.size} repo(s) · ${state.animeSources.size} active",
-                            onClick = onOpenExtensions
-                        )
-                        rendered = true
-                    }
-                    if (showRestoreExt) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.Refresh,
-                            title = "Restore Active Extensions",
-                            subtitle = "Reload previously approved installed plugins",
-                            onClick = {
-                                onRestoreActiveExtensions()
-                                Toast.makeText(
-                                    context,
-                                    "Restoring approved extensions...",
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                            }
-                        )
-                        rendered = true
-                    }
-                    if (showSourceHelp) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.Info,
-                            title = "Source Troubleshooting",
-                            subtitle = "Fix unloaded or incompatible sources",
-                            onClick = { onOpenHelp(HelpTopic.TROUBLESHOOTING) }
+                            trailingValue = preferredSourceLabel,
+                            highlighted = highlightedId == "preferred_streaming_source",
+                            onClick = null
                         )
                     }
                 }
             }
+
+            if (prefs.developerModeEnabled) {
+                item(key = "settings_section_developer") {
+                    SettingsGroup(
+                        title = "DEVELOPER",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
+                        SettingsRow(
+                            icon = OtakuIcons.Server,
+                            title = SettingsCategory.DEVELOPER.title,
+                            subtitle = SettingsCategory.DEVELOPER.subtitle,
+                            onClick = { activeCategoryName = SettingsCategory.DEVELOPER.name }
+                        )
+                    }
+                }
+            }
+
+            item { Spacer(Modifier.height(OtakuMetrics.Space12)) }
+            return@LazyColumn
         }
 
-        // 4b. DOWNLOADS
-        if (showDlLocation || showDlWifi || showDlParallel || showDlUsage) {
-            item(key = "sec_downloads") {
-                SettingsGroup(
-                    title = "DOWNLOADS",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                ) {
-                    var rendered = false
-                    if (showDlLocation) {
+        // Dedicated Category Screens (simple compact rows without repetitive icon tiles)
+        when (activeCategory) {
+            SettingsCategory.PLAYBACK_AUDIO -> {
+                item(key = "cat_playback_watching") {
+                    SettingsGroup(
+                        title = "WATCHING",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (highlightedId == "playback_speed") Modifier.background(OtakuColors.SurfaceHighlight) else Modifier)
+                                .padding(horizontal = OtakuMetrics.CardPadding, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Default Playback Speed",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = OtakuColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = OtakuMetrics.Space8)
+                                )
+                                Text(
+                                    text = "${prefs.defaultSpeed}x",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OtakuColors.TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            Text(
+                                text = "Applied when starting a new episode",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Slider(
+                                value = prefs.defaultSpeed.coerceIn(0.5f, 2.0f),
+                                onValueChange = { raw ->
+                                    val snapped = ((raw / 0.25f).roundToInt() * 0.25f).coerceIn(0.5f, 2.0f)
+                                    if (snapped != prefs.defaultSpeed) {
+                                        onUpdatePlayerPrefs(prefs.copy(defaultSpeed = snapped))
+                                    }
+                                },
+                                valueRange = 0.5f..2.0f,
+                                steps = 5,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = OtakuColors.TextPrimary,
+                                    activeTrackColor = OtakuColors.TextPrimary,
+                                    inactiveTrackColor = OtakuColors.BorderStrong,
+                                    activeTickColor = OtakuColors.Background.copy(alpha = 0.6f),
+                                    inactiveTickColor = OtakuColors.TextMuted.copy(alpha = 0.5f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "0.5x",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextMuted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = "1.0x (Normal)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (prefs.defaultSpeed == 1.0f) OtakuColors.TextSecondary else OtakuColors.TextMuted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = "2.0x",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextMuted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                        SettingsSimpleDivider()
+                        SettingsSwitchRow(
+                            title = "Autoplay Next Episode",
+                            subtitle = "Continue after an episode ends",
+                            checked = prefs.autoPlayNext,
+                            highlighted = highlightedId == "autoplay_next",
+                            onCheckedChange = { onUpdatePlayerPrefs(prefs.copy(autoPlayNext = it)) }
+                        )
+                        SettingsSimpleDivider()
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (highlightedId == "preferred_anime_version") Modifier.background(OtakuColors.SurfaceHighlight) else Modifier)
+                                .padding(horizontal = OtakuMetrics.CardPadding, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                Text(
+                                    text = "Preferred Anime Version",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = OtakuColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "Default to Subbed or Dubbed when available",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            OtakuSegmentedControl(
+                                options = PreferredAnimeVersion.entries.map { it.label },
+                                selectedIndex = PreferredAnimeVersion.entries.indexOf(prefs.preferredAnimeVersion).coerceAtLeast(0),
+                                onSelect = { index ->
+                                    val chosen = PreferredAnimeVersion.entries[index]
+                                    onUpdatePlayerPrefs(prefs.copy(preferredAnimeVersion = chosen))
+                                },
+                                scrollableWhenTight = false
+                            )
+                        }
+                    }
+                }
+                item(key = "cat_playback_tracking") {
+                    SettingsGroup(
+                        title = "EPISODE TRACKING",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
+                        SettingsSwitchRow(
+                            title = "Auto-mark Episodes as Watched",
+                            subtitle = "Mark watched when reaching threshold",
+                            checked = prefs.autoMarkWatched,
+                            highlighted = highlightedId == "auto_mark_watched",
+                            onCheckedChange = { onUpdatePlayerPrefs(prefs.copy(autoMarkWatched = it)) }
+                        )
+                        SettingsSimpleDivider()
+                        val thresholds = EpisodeCompletionLogic.SUPPORTED_THRESHOLDS
+                        SettingsSegmentedRow(
+                            title = "Completion Threshold",
+                            subtitle = if (prefs.autoMarkWatched) {
+                                "Progress needed to mark watched"
+                            } else {
+                                "Enable Auto-mark Episodes as Watched to apply this value"
+                            },
+                            options = thresholds.map { "$it%" },
+                            selectedIndex = thresholds.indexOf(prefs.watchedThresholdPercent)
+                                .takeIf { it >= 0 }
+                                ?: thresholds.indexOf(EpisodeCompletionLogic.DEFAULT_THRESHOLD_PERCENT)
+                                    .coerceAtLeast(0),
+                            enabled = prefs.autoMarkWatched,
+                            highlighted = highlightedId == "completion_threshold",
+                            onSelect = { index ->
+                                onUpdatePlayerPrefs(prefs.copy(watchedThresholdPercent = thresholds[index]))
+                            }
+                        )
+                    }
+                }
+                item(key = "cat_playback_audio") {
+                    SettingsGroup(
+                        title = "AUDIO",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
+                        SettingsSwitchRow(
+                            title = "Volume Boost",
+                            subtitle = "Increase volume beyond 100%",
+                            checked = prefs.volumeBoostEnabled,
+                            highlighted = highlightedId == "volume_boost",
+                            onCheckedChange = { onUpdatePlayerPrefs(prefs.copy(volumeBoostEnabled = it)) }
+                        )
+                    }
+                }
+            }
+            SettingsCategory.DOWNLOADS -> {
+                item(key = "cat_downloads") {
+                    SettingsGroup(
+                        title = "",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
                         SettingsRow(
-                            icon = OtakuIcons.Download,
                             title = "Download Location",
                             subtitle = downloadPrefs.storageLocation.description,
                             trailingValue = when (downloadPrefs.storageLocation) {
@@ -513,344 +712,268 @@ fun SettingsScreen(
                                 com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.MOVIES_GALLERY -> "Movies"
                                 com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.CUSTOM_FOLDER -> "Custom"
                             },
+                            highlighted = highlightedId == "download_location",
                             onClick = { showDownloadLocationPicker = true }
                         )
-                        rendered = true
-                    }
-                    if (showDlWifi) {
-                        if (rendered) SettingsInsetDivider()
+                        SettingsSimpleDivider()
                         SettingsSwitchRow(
-                            icon = OtakuIcons.Refresh,
                             title = "Wi-Fi Only",
-                            subtitle = "Pause downloads on metered mobile networks",
+                            subtitle = "Pause downloads on metered networks",
                             checked = downloadPrefs.wifiOnly,
-                            onCheckedChange = { checked -> onUpdateDownloadPrefs(downloadPrefs.copy(wifiOnly = checked)) }
+                            highlighted = highlightedId == "download_wifi_only",
+                            onCheckedChange = { onUpdateDownloadPrefs(downloadPrefs.copy(wifiOnly = it)) }
                         )
-                        rendered = true
-                    }
-                    if (showDlParallel) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.Extensions,
-                            title = "Parallel Downloads",
-                            subtitle = "Simultaneous offline downloads (default: 2)",
-                            trailingValue = "${downloadPrefs.parallelDownloads}",
-                            onClick = { showParallelDownloadsPicker = true }
-                        )
-                        rendered = true
-                    }
-                    if (showDlUsage) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.Info,
-                            title = "Storage Usage",
-                            subtitle = "${downloadStats.completedCount} completed · ${downloadStats.queuedCount} queued · ${downloadStats.activeCount} active",
-                            trailingValue = "${com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(downloadStats.totalDownloadedBytes)} / ${com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic.formatBytes(downloadStats.availableDeviceBytes)} free",
-                            onClick = {}
-                        )
+                        SettingsSimpleDivider()
+                        val currentParallel = downloadPrefs.parallelDownloads.coerceIn(1, 4)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(if (highlightedId == "download_parallel_limit") Modifier.background(OtakuColors.SurfaceHighlight) else Modifier)
+                                .padding(horizontal = OtakuMetrics.CardPadding, vertical = 12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Parallel Downloads",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = OtakuColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = OtakuMetrics.Space8)
+                                )
+                                Text(
+                                    text = "$currentParallel",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = OtakuColors.TextPrimary,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                            Text(
+                                text = "Simultaneous offline downloads",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextMuted,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Slider(
+                                value = currentParallel.toFloat(),
+                                onValueChange = { raw ->
+                                    val snapped = raw.roundToInt().coerceIn(1, 4)
+                                    if (snapped != downloadPrefs.parallelDownloads) {
+                                        onUpdateDownloadPrefs(downloadPrefs.copy(parallelDownloads = snapped))
+                                    }
+                                },
+                                valueRange = 1f..4f,
+                                steps = 2,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = OtakuColors.TextPrimary,
+                                    activeTrackColor = OtakuColors.TextPrimary,
+                                    inactiveTrackColor = OtakuColors.BorderStrong,
+                                    activeTickColor = OtakuColors.Background.copy(alpha = 0.6f),
+                                    inactiveTickColor = OtakuColors.TextMuted.copy(alpha = 0.5f)
+                                ),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "1",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextMuted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = "2 (Default)",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (currentParallel == 2) OtakuColors.TextSecondary else OtakuColors.TextMuted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Text(
+                                    text = "4",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextMuted,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 }
             }
-        }
-
-        // 5. LIBRARY & DATA
-        if (showLibrary || showSearchHist || showWatchHist || showMetaCache) {
-            item(key = "sec_library") {
-                SettingsGroup(
-                    title = "LIBRARY & DATA",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                ) {
-                    var rendered = false
-                    if (showLibrary) {
-                        SettingsRow(
-                            icon = OtakuIcons.Library,
-                            title = "Manage Library",
-                            subtitle = "${state.savedAnime.size} saved title(s)",
-                            onClick = onOpenLibrary
-                        )
-                        rendered = true
-                    }
-                    if (showSearchHist) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.Search,
-                            title = "Clear Search History",
-                            subtitle = "${state.searchHistory.size} saved quer${if (state.searchHistory.size == 1) "y" else "ies"}",
-                            onClick = { pendingConfirm = DestructiveSettingAction.CLEAR_SEARCH_HISTORY }
-                        )
-                        rendered = true
-                    }
-                    if (showWatchHist) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.Trash,
-                            title = "Clear Watch History",
-                            subtitle = "${state.watchHistory.size} watched item(s)",
-                            onClick = { pendingConfirm = DestructiveSettingAction.CLEAR_WATCH_HISTORY }
-                        )
-                        rendered = true
-                    }
-                    if (showMetaCache) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.Refresh,
-                            title = "Clear Metadata Cache",
-                            subtitle = "Refreshes AniList cache; keeps library safe",
-                            onClick = { pendingConfirm = DestructiveSettingAction.CLEAR_METADATA_CACHE }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5a. RECOMMENDATIONS
-        if (showPersonalizedRecs || showSurpriseRecs || showManageRecs) {
-            item(key = "sec_recommendations") {
-                SettingsGroup(
-                    title = "RECOMMENDATIONS",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                ) {
-                    var rendered = false
-                    if (showPersonalizedRecs) {
+            SettingsCategory.RECOMMENDATIONS -> {
+                item(key = "cat_recommendations_feed") {
+                    SettingsGroup(
+                        title = "DISCOVERY FEED",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
                         SettingsSwitchRow(
-                            icon = OtakuIcons.Sparkle,
                             title = "Personalized Recommendations",
-                            subtitle = "Show For You and Because You Watched on Home",
+                            subtitle = "Show For You and Because You Watched on Discovery/Home",
                             checked = state.recommendationPrefs.personalizedEnabled,
+                            highlighted = highlightedId == "personalized_recommendations",
                             onCheckedChange = onSetPersonalizedRecs
                         )
-                        rendered = true
-                    }
-                    if (showSurpriseRecs) {
-                        if (rendered) SettingsInsetDivider()
+                        SettingsSimpleDivider()
                         SettingsSwitchRow(
-                            icon = OtakuIcons.Bell,
                             title = "Surprise Recommendations",
-                            subtitle = "Occasional suggestion when idle on Home",
+                            subtitle = "Occasional suggestion when idle on Discovery/Home",
                             checked = state.recommendationPrefs.surpriseEnabled,
+                            highlighted = highlightedId == "surprise_recommendations",
                             onCheckedChange = onSetSurpriseRecs
                         )
-                        rendered = true
                     }
-                    if (showManageRecs) {
-                        if (rendered) SettingsInsetDivider()
+                }
+                item(key = "cat_recommendations_feedback") {
+                    SettingsGroup(
+                        title = "FEEDBACK",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
                         SettingsRow(
-                            icon = OtakuIcons.Settings,
                             title = "Manage Recommendation Preferences",
                             subtitle = "${state.interestedRecommendations.size} interested · ${state.rejectedRecommendations.size} hidden",
+                            highlighted = highlightedId == "manage_recommendations",
                             onClick = { showManageRecsSheet = true }
+                        )
+                        SettingsSimpleDivider()
+                        SettingsRow(
+                            title = "Manage Hidden Groups",
+                            subtitle = if (state.hiddenRecommendationGroups.isEmpty()) {
+                                "No hidden \"Because You Watched\" groups"
+                            } else {
+                                "${state.hiddenRecommendationGroups.size} hidden group(s) · Tap to restore"
+                            },
+                            onClick = { showHiddenGroupsSheet = true }
                         )
                     }
                 }
             }
-        }
+            SettingsCategory.NOTIFICATIONS_REMINDERS -> {
+                val watchingOptions = ReminderPreferences.WATCHING_THRESHOLD_OPTIONS
+                val ptwOptions = ReminderPreferences.PLAN_TO_WATCH_THRESHOLD_OPTIONS
+                val freqOptions = ReminderPreferences.FREQUENCY_OPTIONS
 
-        // 5a2. WATCHLIST REMINDERS
-        if (showRemNotif || showRemWatching || showRemPtw || showRemFreq) {
-            item(key = "sec_reminders") {
-                SettingsGroup(
-                    title = "WATCHLIST REMINDERS",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                ) {
-                    var rendered = false
-                    if (showRemNotif) {
+                item(key = "cat_reminders_main") {
+                    SettingsGroup(
+                        title = "WATCHLIST REMINDERS",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
                         SettingsSwitchRow(
-                            icon = OtakuIcons.Bell,
                             title = "Watchlist Notifications",
                             subtitle = "Optional reminders for inactive saved anime",
                             checked = state.reminderPrefs.notificationsEnabled,
+                            highlighted = highlightedId == "watchlist_notifications",
                             onCheckedChange = onSetReminderNotifications
                         )
-                        rendered = true
-                    }
-                    if (showRemWatching) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.Clock,
-                            title = "Watching Inactivity Threshold",
-                            subtitle = "Days before reminding on unfinished anime",
-                            trailingValue = "${state.reminderPrefs.watchingThresholdDays} days",
-                            onClick = { showWatchingDaysPicker = true }
-                        )
-                        rendered = true
-                    }
-                    if (showRemPtw) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.Library,
-                            title = "Plan to Watch Threshold",
-                            subtitle = "Days before reminding on unstarted anime",
-                            trailingValue = "${state.reminderPrefs.planToWatchThresholdDays} days",
-                            onClick = { showPtwDaysPicker = true }
-                        )
-                        rendered = true
-                    }
-                    if (showRemFreq) {
-                        if (rendered) SettingsInsetDivider()
-                        SettingsRow(
-                            icon = OtakuIcons.History,
-                            title = "Reminder Frequency",
-                            subtitle = "At most one reminder per week",
-                            trailingValue = "Every ${state.reminderPrefs.frequencyDays} days",
-                            onClick = { showFrequencyPicker = true }
-                        )
-                    }
-                }
-            }
-        }
-
-        // 5b. UPDATE
-        if (showUpdates) {
-            item(key = "sec_update") {
-                SettingsGroup(
-                    title = "UPDATE",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                ) {
-                    SettingsSwitchRow(
-                        icon = OtakuIcons.Refresh,
-                        title = "Automatic Update Checks",
-                        subtitle = "Check for new releases daily",
-                        checked = autoCheckUpdates,
-                        onCheckedChange = onSetAutoCheckUpdates
-                    )
-                    SettingsInsetDivider()
-                    SettingsRow(
-                        icon = OtakuIcons.Download,
-                        title = "Check for Updates",
-                        subtitle = if (hasUpdateAvailable) "A newer stable release is available" else "Check official GitHub Releases",
-                        trailingValue = if (hasUpdateAvailable) "New" else null,
-                        onClick = onCheckForUpdates
-                    )
-                    SettingsInsetDivider()
-                    SettingsRow(
-                        icon = OtakuIcons.Info,
-                        title = "Installed Version",
-                        trailingValue = "v${BuildConfig.VERSION_NAME}",
-                        onClick = null
-                    )
-                }
-            }
-        }
-
-        // 6. HELP & GUIDES
-        if (showGettingStarted || showGestures || showExtGuide || showTrouble || showOnboardingRow || showWhatsNewRow) {
-            item(key = "sec_help") {
-                SettingsGroup(
-                    title = "HELP & GUIDES",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                ) {
-                    var rendered = false
-                    if (showGettingStarted) {
-                        SettingsRow(
-                            title = "Getting Started",
-                            subtitle = "How Yipyip Otaku works",
-                            onClick = { onOpenHelp(HelpTopic.GETTING_STARTED) }
-                        )
-                        rendered = true
-                    }
-                    if (showGestures) {
-                        if (rendered) SettingsSimpleDivider()
-                        SettingsRow(
-                            title = "Player Gestures",
-                            subtitle = "Touch controls and shortcuts",
-                            onClick = { onOpenHelp(HelpTopic.PLAYER_GESTURES) }
-                        )
-                        rendered = true
-                    }
-                    if (showExtGuide) {
-                        if (rendered) SettingsSimpleDivider()
-                        SettingsRow(
-                            title = "Extension Setup Guide",
-                            subtitle = "Install, approve, and load sources",
-                            onClick = { onOpenHelp(HelpTopic.EXTENSION_SETUP) }
-                        )
-                        rendered = true
-                    }
-                    if (showTrouble) {
-                        if (rendered) SettingsSimpleDivider()
-                        SettingsRow(
-                            title = "Troubleshooting",
-                            subtitle = "Common issues and recovery",
-                            onClick = { onOpenHelp(HelpTopic.TROUBLESHOOTING) }
-                        )
-                        rendered = true
-                    }
-                    if (showOnboardingRow) {
-                        if (rendered) SettingsSimpleDivider()
-                        SettingsRow(
-                            title = "Show Onboarding",
-                            subtitle = "Reopen welcome and source setup walkthrough",
-                            onClick = onShowOnboarding
-                        )
-                        rendered = true
-                    }
-                    if (showWhatsNewRow) {
-                        if (rendered) SettingsSimpleDivider()
-                        SettingsRow(
-                            title = "What's New",
-                            subtitle = "View v${BuildConfig.VERSION_NAME} highlights and changes",
-                            onClick = onShowWhatsNew
-                        )
-                    }
-                }
-            }
-        }
-
-        // 7. ABOUT
-        if (showAbout) {
-            item(key = "sec_about") {
-                SettingsGroup(
-                    title = "ABOUT",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                ) {
-                    SettingsRow(
-                        icon = OtakuIcons.Info,
-                        title = "About Yipyip Otaku",
-                        subtitle = "v${BuildConfig.VERSION_NAME} · Jeizi Productions",
-                        onClick = onOpenAbout
-                    )
-                }
-            }
-        }
-
-        // 8. DEVELOPER OPTIONS (hidden by default; unlocked via 7 taps on version in About)
-        if (showDevSection) {
-            item(key = "sec_developer") {
-                SettingsGroup(
-                    title = "DEVELOPER OPTIONS",
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                ) {
-                    SettingsRow(
-                        icon = OtakuIcons.Server,
-                        title = "Developer Diagnostics",
-                        subtitle = "Runtime status, compatibility checks",
-                        onClick = onOpenDiagnostics
-                    )
-                    SettingsInsetDivider()
-                    SettingsRow(
-                        title = "Extension Logs",
-                        subtitle = "Open diagnostic logs tab",
-                        onClick = onOpenDiagnostics
-                    )
-                    SettingsSimpleDivider()
-                    SettingsRow(
-                        title = "Backend Testing",
-                        subtitle = "Test providers and streams",
-                        onClick = onOpenDiagnostics
-                    )
-                    SettingsSimpleDivider()
-                    SettingsRow(
-                        title = "Disable Developer Mode",
-                        subtitle = "Hide developer options from Settings",
-                        onClick = {
-                            onDisableDeveloperMode()
-                            Toast.makeText(
-                                context,
-                                "Developer mode disabled",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                        if (!state.reminderPrefs.notificationsEnabled) {
+                            SettingsSimpleDivider()
+                            Text(
+                                text = "Reminders are currently off. You can still configure timing below before enabling.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextMuted,
+                                modifier = Modifier.padding(
+                                    horizontal = OtakuMetrics.CardPadding,
+                                    vertical = 10.dp
+                                )
+                            )
                         }
-                    )
+                    }
+                }
+                item(key = "cat_reminders_timing") {
+                    SettingsGroup(
+                        title = "REMINDER TIMING",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
+                        SettingsSegmentedRow(
+                            title = "Watching Inactivity Threshold",
+                            subtitle = "Days without progress before reminding on unfinished anime",
+                            options = watchingOptions.map { "$it days" },
+                            selectedIndex = watchingOptions.indexOf(state.reminderPrefs.watchingThresholdDays)
+                                .takeIf { it >= 0 }
+                                ?: watchingOptions.indexOf(ReminderPreferences.DEFAULT_WATCHING_THRESHOLD_DAYS)
+                                    .coerceAtLeast(0),
+                            highlighted = highlightedId == "watching_reminder_threshold",
+                            onSelect = { index -> onSetReminderWatchingDays(watchingOptions[index]) }
+                        )
+                        SettingsSimpleDivider()
+                        SettingsSegmentedRow(
+                            title = "Plan to Watch Threshold",
+                            subtitle = "Days since saving before reminding on unstarted anime",
+                            options = ptwOptions.map { "$it days" },
+                            selectedIndex = ptwOptions.indexOf(state.reminderPrefs.planToWatchThresholdDays)
+                                .takeIf { it >= 0 }
+                                ?: ptwOptions.indexOf(ReminderPreferences.DEFAULT_PLAN_TO_WATCH_THRESHOLD_DAYS)
+                                    .coerceAtLeast(0),
+                            highlighted = highlightedId == "ptw_reminder_threshold",
+                            onSelect = { index -> onSetReminderPlanToWatchDays(ptwOptions[index]) }
+                        )
+                    }
+                }
+                item(key = "cat_reminders_frequency") {
+                    SettingsGroup(
+                        title = "FREQUENCY",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
+                        SettingsSegmentedRow(
+                            title = "Reminder Frequency",
+                            subtitle = "Minimum cooldown between notifications",
+                            options = freqOptions.map { days -> if (days == 7) "Weekly" else "Every $days days" },
+                            selectedIndex = freqOptions.indexOf(state.reminderPrefs.frequencyDays)
+                                .takeIf { it >= 0 }
+                                ?: freqOptions.indexOf(ReminderPreferences.DEFAULT_FREQUENCY_DAYS)
+                                    .coerceAtLeast(0),
+                            highlighted = highlightedId == "reminder_frequency",
+                            onSelect = { index -> onSetReminderFrequencyDays(freqOptions[index]) }
+                        )
+                    }
+                }
+            }
+            SettingsCategory.DEVELOPER -> {
+                item(key = "cat_developer") {
+                    SettingsGroup(
+                        title = "",
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                    ) {
+                        SettingsRow(
+                            title = "Developer Diagnostics",
+                            subtitle = "Runtime status, compatibility checks",
+                            onClick = onOpenDiagnostics
+                        )
+                        SettingsSimpleDivider()
+                        SettingsRow(
+                            title = "Extension Logs",
+                            subtitle = "Open diagnostic logs tab",
+                            onClick = onOpenDiagnostics
+                        )
+                        SettingsSimpleDivider()
+                        SettingsRow(
+                            title = "Backend Testing",
+                            subtitle = "Test providers and streams",
+                            onClick = onOpenDiagnostics
+                        )
+                        SettingsSimpleDivider()
+                        SettingsRow(
+                            title = "Disable Developer Mode",
+                            subtitle = "Hide developer options from Settings",
+                            onClick = {
+                                onDisableDeveloperMode()
+                                activeCategoryName = null
+                                Toast.makeText(context, "Developer mode disabled", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -858,226 +981,77 @@ fun SettingsScreen(
         item { Spacer(Modifier.height(OtakuMetrics.Space12)) }
     }
 
-    // Playback Speed Selector Modal
-    if (showSpeedPicker) {
-        OtakuAdaptiveModal(
-            title = "Default Playback Speed",
-            subtitle = "Applied when starting a new episode",
-            onDismiss = { showSpeedPicker = false },
-            footer = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    OtakuOutlinedButton(onClick = { showSpeedPicker = false }, compact = true) {
-                        Text("Close", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                speeds.forEach { speed ->
-                    OtakuSelectionRow(
-                        title = if (speed == 1.0f) "1.0x (Normal)" else "${speed}x",
-                        selected = prefs.defaultSpeed == speed,
-                        onClick = {
-                            onUpdatePlayerPrefs(prefs.copy(defaultSpeed = speed))
-                            showSpeedPicker = false
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    // Completion Threshold Selector Modal
-    if (showThresholdPicker) {
-        OtakuAdaptiveModal(
-            title = "Completion Threshold",
-            subtitle = "Mark episodes watched once progress reaches this value",
-            onDismiss = { showThresholdPicker = false },
-            footer = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    OtakuOutlinedButton(onClick = { showThresholdPicker = false }, compact = true) {
-                        Text("Close", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                EpisodeCompletionLogic.SUPPORTED_THRESHOLDS.forEach { threshold ->
-                    OtakuSelectionRow(
-                        title = if (threshold == EpisodeCompletionLogic.DEFAULT_THRESHOLD_PERCENT) "$threshold% (Default)" else "$threshold%",
-                        selected = prefs.watchedThresholdPercent == threshold,
-                        onClick = {
-                            onUpdatePlayerPrefs(prefs.copy(watchedThresholdPercent = threshold))
-                            showThresholdPicker = false
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    // Preferred Anime Version Selector Modal
+    // Preferred Anime Version Selector Modal (kept for direct search jumps)
     if (showVersionPicker) {
         OtakuAdaptiveModal(
             title = "Preferred Anime Version",
             subtitle = "Default episode version when opening a Watch page",
-            onDismiss = { showVersionPicker = false },
-            footer = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    OtakuOutlinedButton(onClick = { showVersionPicker = false }, compact = true) {
-                        Text("Close", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
+            onDismiss = { showVersionPicker = false }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .padding(
+                        start = OtakuMetrics.ScreenHorizontal,
+                        end = OtakuMetrics.ScreenHorizontal,
+                        top = OtakuMetrics.Space4,
+                        bottom = OtakuMetrics.Space20
+                    ),
+                verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)
             ) {
-                PreferredAnimeVersion.entries.forEach { version ->
-                    OtakuSelectionRow(
-                        title = if (version == PreferredAnimeVersion.SUBBED) "${version.label} (Default)" else version.label,
-                        subtitle = if (version == PreferredAnimeVersion.SUBBED) {
-                            "Original Japanese audio with subtitles when available"
-                        } else {
-                            "English/dubbed episodes when available"
-                        },
-                        selected = prefs.preferredAnimeVersion == version,
-                        onClick = {
-                            onUpdatePlayerPrefs(prefs.copy(preferredAnimeVersion = version))
-                            showVersionPicker = false
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    // Preferred Subtitle Language Selector Modal
-    if (showSubtitleLangPicker) {
-        OtakuAdaptiveModal(
-            title = "Preferred Subtitle Language",
-            subtitle = "Used automatically with English fallback",
-            onDismiss = { showSubtitleLangPicker = false },
-            footer = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    OtakuOutlinedButton(onClick = { showSubtitleLangPicker = false }, compact = true) {
-                        Text("Close", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.SUPPORTED_SUBTITLE_LANGUAGES.forEach { (code, label) ->
-                    OtakuSelectionRow(
-                        title = if (code == com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE) {
-                            "$label (Default)"
-                        } else {
-                            label
-                        },
-                        subtitle = if (code == com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE) {
-                            "Default subtitle language and fallback"
-                        } else {
-                            "Falls back to English when unavailable"
-                        },
-                        selected = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.normalizeCode(
-                            prefs.preferredSubtitleLanguage
-                        ) == code,
-                        onClick = {
-                            onUpdatePlayerPrefs(prefs.copy(preferredSubtitleLanguage = code))
-                            showSubtitleLangPicker = false
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    // Preferred Streaming Source Selector Modal
-    if (showSourcePicker) {
-        OtakuAdaptiveModal(
-            title = "Preferred Streaming Source",
-            subtitle = "Automatically falls back if unavailable",
-            onDismiss = { showSourcePicker = false },
-            footer = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    OtakuOutlinedButton(onClick = { showSourcePicker = false }, compact = true) {
-                        Text("Close", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                val autoId = com.jeiziproductions.yipyip.otaku.core.matching.SourcePriorityLogic.AUTO_SOURCE_ID
-                OtakuSelectionRow(
-                    title = "Automatic (Default)",
-                    subtitle = "First installed active source, then fallback",
-                    selected = prefs.preferredStreamingSourceId.isBlank() || prefs.preferredStreamingSourceId == autoId,
-                    onClick = {
-                        onUpdatePlayerPrefs(prefs.copy(preferredStreamingSourceId = autoId))
-                        showSourcePicker = false
-                    }
+                OtakuSegmentedControl(
+                    options = PreferredAnimeVersion.entries.map { it.label },
+                    selectedIndex = PreferredAnimeVersion.entries.indexOf(prefs.preferredAnimeVersion).coerceAtLeast(0),
+                    onSelect = { index ->
+                        val chosen = PreferredAnimeVersion.entries[index]
+                        onUpdatePlayerPrefs(prefs.copy(preferredAnimeVersion = chosen))
+                        showVersionPicker = false
+                    },
+                    scrollableWhenTight = false
                 )
-                state.animeSources.forEach { src ->
-                    OtakuSelectionRow(
-                        title = src.name,
-                        subtitle = "Prioritize ${src.name} first when matching anime",
-                        selected = prefs.preferredStreamingSourceId == src.id,
-                        onClick = {
-                            onUpdatePlayerPrefs(prefs.copy(preferredStreamingSourceId = src.id))
-                            showSourcePicker = false
-                        }
-                    )
-                }
             }
         }
+    }
+
+    // Compact Subtitles Entry Sheet (replaces intermediate Subtitles page, shared with Yipyip hub)
+    if (showSubtitlesSheet) {
+        SubtitleSettingsSheet(
+            selectedLanguageCode = prefs.preferredSubtitleLanguage,
+            onOpenLanguagePicker = {
+                showSubtitlesSheet = false
+                showSubtitleLangPicker = true
+            },
+            onOpenAppearanceSettings = {
+                showSubtitlesSheet = false
+                onOpenSubtitleSettings()
+            },
+            onDismiss = { showSubtitlesSheet = false }
+        )
+    }
+
+    // Compact Searchable Preferred Subtitle Language Picker (shared with Yipyip hub)
+    if (showSubtitleLangPicker) {
+        SubtitleLanguagePickerSheet(
+            selectedLanguageCode = prefs.preferredSubtitleLanguage,
+            onSelectLanguage = { code ->
+                onUpdatePlayerPrefs(prefs.copy(preferredSubtitleLanguage = code))
+                showSubtitleLangPicker = false
+            },
+            onDismiss = { showSubtitleLangPicker = false }
+        )
+    }
+
+    // Preferred Streaming Source Selector Modal (shared with Yipyip hub shortcut)
+    if (showSourcePicker) {
+        PreferredStreamingSourcePickerSheet(
+            selectedSourceId = prefs.preferredStreamingSourceId,
+            sources = state.animeSources,
+            onSelectSource = { sourceId ->
+                onUpdatePlayerPrefs(prefs.copy(preferredStreamingSourceId = sourceId))
+                showSourcePicker = false
+            },
+            onDismiss = { showSourcePicker = false }
+        )
     }
 
     // Download Location Selector Modal
@@ -1085,24 +1059,17 @@ fun SettingsScreen(
         OtakuAdaptiveModal(
             title = "Download Location",
             subtitle = "Changing location does not move or erase existing files",
-            onDismiss = { showDownloadLocationPicker = false },
-            footer = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    OtakuOutlinedButton(onClick = { showDownloadLocationPicker = false }, compact = true) {
-                        Text("Close", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
+            onDismiss = { showDownloadLocationPicker = false }
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
+                    .padding(
+                        start = OtakuMetrics.ScreenHorizontal,
+                        end = OtakuMetrics.ScreenHorizontal,
+                        top = OtakuMetrics.Space4,
+                        bottom = OtakuMetrics.Space16
+                    ),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 com.jeiziproductions.yipyip.otaku.core.downloads.DownloadStorageLocation.entries.forEach { loc ->
@@ -1117,46 +1084,6 @@ fun SettingsScreen(
                             } else {
                                 onUpdateDownloadPrefs(downloadPrefs.copy(storageLocation = loc))
                             }
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    // Parallel Downloads Selector Modal
-    if (showParallelDownloadsPicker) {
-        OtakuAdaptiveModal(
-            title = "Parallel Downloads",
-            subtitle = "Maximum simultaneous offline downloads",
-            onDismiss = { showParallelDownloadsPicker = false },
-            footer = {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    OtakuOutlinedButton(onClick = { showParallelDownloadsPicker = false }, compact = true) {
-                        Text("Close", maxLines = 1, softWrap = false)
-                    }
-                }
-            }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space4),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                (1..4).forEach { count ->
-                    OtakuSelectionRow(
-                        title = if (count == 2) "$count (Default)" else "$count",
-                        subtitle = if (count == 1) "Download one episode at a time" else "Up to $count simultaneous downloads",
-                        selected = downloadPrefs.parallelDownloads == count,
-                        onClick = {
-                            onUpdateDownloadPrefs(downloadPrefs.copy(parallelDownloads = count))
-                            showParallelDownloadsPicker = false
                         }
                     )
                 }
@@ -1235,82 +1162,12 @@ fun SettingsScreen(
         }
     }
 
-    if (showWatchingDaysPicker) {
-        OtakuAdaptiveModal(
-            title = "Watching Inactivity Threshold",
-            subtitle = "Days without progress before reminding",
-            onDismiss = { showWatchingDaysPicker = false }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = OtakuMetrics.ScreenHorizontal, end = OtakuMetrics.ScreenHorizontal, bottom = OtakuMetrics.Space16),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ReminderPreferences.WATCHING_THRESHOLD_OPTIONS.forEach { days ->
-                    OtakuSelectionRow(
-                        title = if (days == ReminderPreferences.DEFAULT_WATCHING_THRESHOLD_DAYS) "$days days (Default)" else "$days days",
-                        selected = state.reminderPrefs.watchingThresholdDays == days,
-                        onClick = {
-                            onSetReminderWatchingDays(days)
-                            showWatchingDaysPicker = false
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    if (showPtwDaysPicker) {
-        OtakuAdaptiveModal(
-            title = "Plan to Watch Threshold",
-            subtitle = "Days since saving before reminding",
-            onDismiss = { showPtwDaysPicker = false }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = OtakuMetrics.ScreenHorizontal, end = OtakuMetrics.ScreenHorizontal, bottom = OtakuMetrics.Space16),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ReminderPreferences.PLAN_TO_WATCH_THRESHOLD_OPTIONS.forEach { days ->
-                    OtakuSelectionRow(
-                        title = if (days == ReminderPreferences.DEFAULT_PLAN_TO_WATCH_THRESHOLD_DAYS) "$days days (Default)" else "$days days",
-                        selected = state.reminderPrefs.planToWatchThresholdDays == days,
-                        onClick = {
-                            onSetReminderPlanToWatchDays(days)
-                            showPtwDaysPicker = false
-                        }
-                    )
-                }
-            }
-        }
-    }
-
-    if (showFrequencyPicker) {
-        OtakuAdaptiveModal(
-            title = "Reminder Frequency",
-            subtitle = "Minimum cooldown between notifications",
-            onDismiss = { showFrequencyPicker = false }
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = OtakuMetrics.ScreenHorizontal, end = OtakuMetrics.ScreenHorizontal, bottom = OtakuMetrics.Space16),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                ReminderPreferences.FREQUENCY_OPTIONS.forEach { days ->
-                    OtakuSelectionRow(
-                        title = if (days == 7) "Weekly (max 1/week)" else "Every $days days",
-                        selected = state.reminderPrefs.frequencyDays == days,
-                        onClick = {
-                            onSetReminderFrequencyDays(days)
-                            showFrequencyPicker = false
-                        }
-                    )
-                }
-            }
-        }
+    if (showHiddenGroupsSheet) {
+        HiddenRecommendationGroupsSheet(
+            hiddenGroups = state.hiddenRecommendationGroups,
+            onRestoreGroup = onRestoreHiddenGroup,
+            onDismiss = { showHiddenGroupsSheet = false }
+        )
     }
 
     // Destructive Action Confirmations
@@ -1380,7 +1237,495 @@ fun SettingsScreen(
     }
 }
 
+/**
+ * Shared compact entry sheet for Subtitles, reused by both Settings Home
+ * and the Yipyip hub shortcut without an intermediate full-screen page.
+ */
+@Composable
+fun SubtitleSettingsSheet(
+    selectedLanguageCode: String,
+    onOpenLanguagePicker: () -> Unit,
+    onOpenAppearanceSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val selectedLanguageLabel = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic
+        .displayNameForCode(selectedLanguageCode)
+
+    OtakuAdaptiveModal(
+        title = "Subtitles",
+        subtitle = "Choose your language and appearance.",
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = OtakuMetrics.ScreenHorizontal,
+                    end = OtakuMetrics.ScreenHorizontal,
+                    top = OtakuMetrics.Space4,
+                    bottom = OtakuMetrics.Space20
+                ),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                color = OtakuColors.SurfaceElevated,
+                shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                border = BorderStroke(0.7.dp, OtakuColors.Border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column {
+                    SettingsRow(
+                        title = "Preferred Language",
+                        trailingValue = selectedLanguageLabel,
+                        onClick = onOpenLanguagePicker
+                    )
+                    SettingsSimpleDivider()
+                    SettingsRow(
+                        title = "Customize Appearance",
+                        subtitle = "Subtitle preview, font, color, and position.",
+                        onClick = onOpenAppearanceSettings
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Shared compact searchable picker for Preferred Subtitle Language.
+ * Explains English fallback behavior once in the header and auto-saves on tap.
+ */
+@Composable
+fun SubtitleLanguagePickerSheet(
+    selectedLanguageCode: String,
+    onSelectLanguage: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var languageQuery by rememberSaveable { mutableStateOf("") }
+    val normalizedSelected = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic
+        .normalizeCode(selectedLanguageCode)
+    val defaultCode = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE
+    val allLanguages = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.SUPPORTED_SUBTITLE_LANGUAGES
+    val filteredLanguages = remember(languageQuery) {
+        val q = languageQuery.trim().lowercase()
+        if (q.isEmpty()) {
+            allLanguages
+        } else {
+            allLanguages.filter { (code, label) ->
+                label.lowercase().contains(q) || code.lowercase().contains(q)
+            }
+        }
+    }
+
+    OtakuAdaptiveModal(
+        title = "Preferred Subtitle Language",
+        subtitle = "Falls back to English when unavailable.",
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = OtakuMetrics.ScreenHorizontal),
+            verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)
+        ) {
+            OtakuSearchField(
+                value = languageQuery,
+                onValueChange = { languageQuery = it },
+                placeholder = "Search languages..."
+            )
+            if (filteredLanguages.isEmpty()) {
+                Text(
+                    text = "No matching languages",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OtakuColors.TextMuted,
+                    modifier = Modifier.padding(vertical = OtakuMetrics.Space16)
+                )
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 320.dp),
+                    contentPadding = PaddingValues(bottom = OtakuMetrics.Space16),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(filteredLanguages, key = { it.first }) { (code, label) ->
+                        val isSelected = normalizedSelected == code
+                        val rowBg = if (isSelected) OtakuColors.SurfaceHighlight else OtakuColors.SurfaceElevated
+                        val rowBorder = if (isSelected) OtakuColors.BorderStrong else OtakuColors.Border.copy(alpha = 0.7f)
+                        Surface(
+                            color = rowBg,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(0.7.dp, rowBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable { onSelectLanguage(code) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(end = OtakuMetrics.Space8),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = OtakuColors.TextPrimary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    if (code == defaultCode) {
+                                        Text(
+                                            text = "Default",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OtakuColors.TextMuted,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                if (isSelected) {
+                                    Icon(
+                                        imageVector = OtakuIcons.Check,
+                                        contentDescription = "Selected",
+                                        tint = OtakuColors.TextPrimary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Shared direct picker sheet for Preferred Streaming Source, reused by both
+ * Settings Home / Search and the Yipyip hub shortcut without an intermediate page.
+ */
+@Composable
+fun PreferredStreamingSourcePickerSheet(
+    selectedSourceId: String,
+    sources: List<com.jeiziproductions.yipyip.otaku.core.model.SourceDescriptor>,
+    onSelectSource: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val autoId = com.jeiziproductions.yipyip.otaku.core.matching.SourcePriorityLogic.AUTO_SOURCE_ID
+    OtakuAdaptiveModal(
+        title = "Preferred Streaming Source",
+        subtitle = "Automatically falls back if unavailable",
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = OtakuMetrics.ScreenHorizontal,
+                    end = OtakuMetrics.ScreenHorizontal,
+                    top = OtakuMetrics.Space4,
+                    bottom = OtakuMetrics.Space16
+                ),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            OtakuSelectionRow(
+                title = "Automatic (Default)",
+                subtitle = "First installed active source, then fallback",
+                selected = selectedSourceId.isBlank() || selectedSourceId == autoId,
+                onClick = { onSelectSource(autoId) }
+            )
+            sources.forEach { src ->
+                OtakuSelectionRow(
+                    title = src.name,
+                    subtitle = "Prioritize ${src.name} first when matching anime",
+                    selected = selectedSourceId == src.id,
+                    onClick = { onSelectSource(src.id) }
+                )
+            }
+        }
+    }
+}
+
 private data class Quad(val a: String, val b: String, val c: String, val d: String)
+
+@Composable
+private fun SettingsSectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall.copy(
+            fontSize = 11.sp,
+            letterSpacing = 1.0.sp
+        ),
+        fontWeight = FontWeight.SemiBold,
+        color = OtakuColors.TextMuted,
+        modifier = Modifier.padding(horizontal = OtakuMetrics.Space4)
+    )
+}
+
+@Composable
+private fun SettingsFeaturedPlaybackCard(
+    speedLabel: String,
+    versionLabel: String,
+    boostEnabled: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        color = OtakuColors.Surface,
+        shape = RoundedCornerShape(22.dp),
+        border = BorderStroke(0.7.dp, OtakuColors.Border),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(22.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Icon(
+                painter = painterResource(id = R.drawable.ic_yipyip_otaku),
+                contentDescription = null,
+                tint = OtakuColors.TextPrimary.copy(alpha = 0.06f),
+                modifier = Modifier
+                    .size(124.dp)
+                    .align(Alignment.TopEnd)
+                    .offset(x = 22.dp, y = (-18).dp)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.Top
+                ) {
+                    SettingsIconBadge(icon = OtakuIcons.Play)
+                    Icon(
+                        imageVector = OtakuIcons.ChevronRight,
+                        contentDescription = null,
+                        tint = OtakuColors.TextMuted,
+                        modifier = Modifier.size(OtakuMetrics.IconInline)
+                    )
+                }
+                Column(
+                    modifier = Modifier.padding(end = 36.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    Text(
+                        text = "Playback & Audio",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OtakuColors.TextPrimary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = "Speed, autoplay, watched tracking & volume boost",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OtakuColors.TextSecondary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SettingsMetaPill(speedLabel)
+                    SettingsMetaPill(versionLabel)
+                    SettingsMetaPill(if (boostEnabled) "Boost On" else "Boost Off")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsMetaPill(text: String) {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(OtakuColors.SurfaceElevated)
+            .border(0.6.dp, OtakuColors.Border, CircleShape)
+            .padding(horizontal = 9.dp, vertical = 3.dp)
+    ) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+            color = OtakuColors.TextSecondary,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun SettingsBentoTile(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = OtakuColors.Surface,
+        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+        border = BorderStroke(0.7.dp, OtakuColors.Border),
+        modifier = modifier
+            .heightIn(min = 108.dp)
+            .clip(RoundedCornerShape(OtakuMetrics.CardRadius))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.Top
+            ) {
+                SettingsIconBadge(icon = icon)
+                Icon(
+                    imageVector = OtakuIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = OtakuColors.TextMuted,
+                    modifier = Modifier.size(16.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OtakuColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = summary,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = OtakuColors.TextMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsCompactOptionChip(
+    label: String,
+    caption: String? = null,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val bg = if (selected) OtakuColors.SelectedControl else OtakuColors.SurfaceElevated
+    val fg = if (selected) OtakuColors.SelectedControlText else OtakuColors.TextPrimary
+    val captionColor = if (selected) {
+        OtakuColors.SelectedControlText.copy(alpha = 0.72f)
+    } else {
+        OtakuColors.TextMuted
+    }
+    val borderColor = if (selected) OtakuColors.SelectedControl else OtakuColors.Border
+
+    Surface(
+        color = bg,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(0.7.dp, borderColor),
+        modifier = modifier
+            .heightIn(min = 50.dp)
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = fg,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false
+            )
+            if (caption != null) {
+                Text(
+                    text = caption,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 10.sp),
+                    color = captionColor,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSegmentedRow(
+    title: String,
+    subtitle: String,
+    options: List<String>,
+    selectedIndex: Int,
+    enabled: Boolean = true,
+    highlighted: Boolean = false,
+    onSelect: (Int) -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (highlighted) Modifier.background(OtakuColors.SurfaceHighlight) else Modifier)
+            .padding(horizontal = OtakuMetrics.CardPadding, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                color = if (enabled) OtakuColors.TextPrimary else OtakuColors.TextMuted,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = if (enabled) OtakuColors.TextMuted else OtakuColors.TextMuted.copy(alpha = 0.72f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        OtakuSegmentedControl(
+            options = options,
+            selectedIndex = selectedIndex,
+            onSelect = onSelect,
+            enabled = enabled,
+            scrollableWhenTight = false
+        )
+    }
+}
 
 @Composable
 private fun SettingsGroup(
@@ -1392,13 +1737,15 @@ private fun SettingsGroup(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-            color = OtakuColors.TextMuted,
-            modifier = Modifier.padding(horizontal = OtakuMetrics.Space4)
-        )
+        if (title.isNotBlank()) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = OtakuColors.TextMuted,
+                modifier = Modifier.padding(horizontal = OtakuMetrics.Space4)
+            )
+        }
         Surface(
             color = OtakuColors.Surface,
             shape = RoundedCornerShape(OtakuMetrics.CardRadius),
@@ -1523,16 +1870,18 @@ private fun SettingsRow(
 
 @Composable
 private fun SettingsSwitchRow(
-    icon: ImageVector,
+    icon: ImageVector? = null,
     title: String,
     subtitle: String,
     checked: Boolean,
+    highlighted: Boolean = false,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
+            .then(if (highlighted) Modifier.background(OtakuColors.SurfaceHighlight) else Modifier)
             .clickable { onCheckedChange(!checked) }
             .padding(start = OtakuMetrics.CardPadding, end = OtakuMetrics.Space8, top = 6.dp, bottom = 6.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1545,7 +1894,9 @@ private fun SettingsSwitchRow(
             horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            SettingsIconBadge(icon = icon)
+            if (icon != null) {
+                SettingsIconBadge(icon = icon)
+            }
             Column(
                 modifier = Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(1.dp)

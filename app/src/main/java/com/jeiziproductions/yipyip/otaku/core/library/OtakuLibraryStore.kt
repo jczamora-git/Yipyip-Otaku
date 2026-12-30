@@ -197,7 +197,8 @@ data class PlayerPreferences(
     val watchedThresholdPercent: Int = EpisodeCompletionLogic.DEFAULT_THRESHOLD_PERCENT,
     val preferredAnimeVersion: PreferredAnimeVersion = PreferredAnimeVersion.SUBBED,
     val preferredStreamingSourceId: String = com.jeiziproductions.yipyip.otaku.core.matching.SourcePriorityLogic.AUTO_SOURCE_ID,
-    val preferredSubtitleLanguage: String = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE
+    val preferredSubtitleLanguage: String = com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE,
+    val volumeBoostEnabled: Boolean = true
 )
 
 data class AnimePlaybackPreferences(
@@ -214,6 +215,99 @@ data class AnimePlaybackPreferences(
  *
  * Always preserves `sourceId` so reopening any entry routes to the exact source extension.
  */
+/**
+ * Pure helper for filtering Home's Continue Watching carousel without deleting
+ * watch history, playback progress, Watchlist entries, or viewing statistics.
+ */
+object ContinueWatchingLogic {
+    fun canonicalKey(entry: WatchHistoryEntry): String =
+        EpisodeCompletionLogic.canonicalAnimeKey(
+            anilistId = entry.anilistId,
+            sourceId = entry.sourceId,
+            animeId = entry.animeId
+        )
+
+    fun filter(
+        history: List<WatchHistoryEntry>,
+        dismissedAtMsByKey: Map<String, Long>
+    ): List<WatchHistoryEntry> {
+        if (history.isEmpty()) return emptyList()
+        return history.filter { entry ->
+            if (entry.isCompleted) return@filter false
+            val dismissedAt = dismissedAtMsByKey[canonicalKey(entry)] ?: return@filter true
+            entry.updatedAtMs > dismissedAt
+        }
+    }
+
+    fun dismiss(
+        existing: Map<String, Long>,
+        canonicalAnimeKey: String,
+        dismissedAtMs: Long
+    ): Map<String, Long> {
+        if (canonicalAnimeKey.isBlank() || dismissedAtMs <= 0L) return existing
+        val next = existing.toMutableMap()
+        next[canonicalAnimeKey] = dismissedAtMs
+        return next
+    }
+
+    fun restore(
+        existing: Map<String, Long>,
+        canonicalAnimeKey: String
+    ): Map<String, Long> {
+        if (canonicalAnimeKey !in existing) return existing
+        return existing - canonicalAnimeKey
+    }
+}
+
+/**
+ * Persistent priority anime pinned manually to Home.
+ * Completely independent of Favorites, Watchlist, Continue Watching, and downloads.
+ */
+data class PinnedAnimeEntry(
+    val canonicalKey: String,
+    val anilistId: Int? = null,
+    val animeId: String,
+    val animeUrl: String,
+    val title: String,
+    val thumbnailUrl: String? = null,
+    val sourceId: String,
+    val sourceName: String,
+    val pinnedAtMs: Long = 0L
+) {
+    fun toAnimeSummary(): AnimeSummary = AnimeSummary(
+        id = animeId,
+        url = animeUrl,
+        title = title,
+        thumbnailUrl = thumbnailUrl,
+        sourceId = sourceId
+    )
+}
+
+object PinnedAnimeLogic {
+    fun canonicalKey(anilistId: Int?, sourceId: String, animeId: String): String =
+        EpisodeCompletionLogic.canonicalAnimeKey(anilistId, sourceId, animeId)
+
+    fun isPinned(list: List<PinnedAnimeEntry>, canonicalKey: String): Boolean =
+        canonicalKey.isNotBlank() && list.any { it.canonicalKey == canonicalKey }
+
+    fun pin(list: List<PinnedAnimeEntry>, entry: PinnedAnimeEntry): List<PinnedAnimeEntry> {
+        if (entry.canonicalKey.isBlank()) return list
+        val withoutDup = list.filterNot { it.canonicalKey == entry.canonicalKey }
+        return listOf(entry) + withoutDup
+    }
+
+    fun unpin(list: List<PinnedAnimeEntry>, canonicalKey: String): List<PinnedAnimeEntry> {
+        if (canonicalKey.isBlank()) return list
+        return list.filterNot { it.canonicalKey == canonicalKey }
+    }
+
+    fun toggle(list: List<PinnedAnimeEntry>, entry: PinnedAnimeEntry): List<PinnedAnimeEntry> =
+        if (isPinned(list, entry.canonicalKey)) unpin(list, entry.canonicalKey) else pin(list, entry)
+
+    fun deduplicate(list: List<PinnedAnimeEntry>): List<PinnedAnimeEntry> =
+        list.distinctBy { it.canonicalKey }
+}
+
 class OtakuLibraryStore(context: Context) {
 
     private val prefs = (context.applicationContext ?: context)
@@ -228,6 +322,15 @@ class OtakuLibraryStore(context: Context) {
     private val _episodeProgress = MutableStateFlow(loadEpisodeProgress())
     val episodeProgress: StateFlow<Map<String, EpisodeProgressEntry>> = _episodeProgress.asStateFlow()
 
+    private val _dailyWatchTime = MutableStateFlow(loadDailyWatchTime())
+    val dailyWatchTime: StateFlow<Map<String, Long>> = _dailyWatchTime.asStateFlow()
+
+    private val _dismissedContinueWatching = MutableStateFlow(loadDismissedContinueWatching())
+    val dismissedContinueWatching: StateFlow<Map<String, Long>> = _dismissedContinueWatching.asStateFlow()
+
+    private val _pinnedAnime = MutableStateFlow(loadPinnedAnime())
+    val pinnedAnime: StateFlow<List<PinnedAnimeEntry>> = _pinnedAnime.asStateFlow()
+
     private val _searchHistory = MutableStateFlow(loadSearchHistory())
     val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
 
@@ -236,6 +339,10 @@ class OtakuLibraryStore(context: Context) {
 
     private val _animePlaybackPrefs = MutableStateFlow(loadAnimePlaybackPrefs())
     val animePlaybackPrefs: StateFlow<Map<String, AnimePlaybackPreferences>> = _animePlaybackPrefs.asStateFlow()
+
+    private val _lastWorkingServers = MutableStateFlow(loadLastWorkingServers())
+    val lastWorkingServers: StateFlow<Map<String, com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerRecord>> =
+        _lastWorkingServers.asStateFlow()
 
     // Cached confirmed mappings: providerAnimeId -> anilistId
     private val _anilistMappings = MutableStateFlow(loadAniListMappings())
@@ -584,6 +691,57 @@ class OtakuLibraryStore(context: Context) {
         persistAnimePlaybackPrefs(nextMap)
     }
 
+    fun getLastWorkingServer(
+        canonicalAnimeKey: String,
+        sourceId: String,
+        dubStatus: String?
+    ): com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerRecord? {
+        if (canonicalAnimeKey.isBlank() || sourceId.isBlank()) return null
+        val key = com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerLogic.buildKey(
+            canonicalAnimeKey = canonicalAnimeKey,
+            sourceId = sourceId,
+            dubStatus = dubStatus
+        )
+        return _lastWorkingServers.value[key]
+    }
+
+    /**
+     * Persists only safe, URL-free server identity metadata after playback reaches STATE_READY.
+     * Never modifies the per-anime provider/source link.
+     */
+    fun saveLastWorkingServer(
+        canonicalAnimeKey: String,
+        sourceId: String,
+        dubStatus: String?,
+        stream: com.jeiziproductions.yipyip.otaku.core.model.StreamCandidate
+    ) {
+        if (canonicalAnimeKey.isBlank() || sourceId.isBlank()) return
+        val key = com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerLogic.buildKey(
+            canonicalAnimeKey = canonicalAnimeKey,
+            sourceId = sourceId,
+            dubStatus = dubStatus
+        )
+        val record = com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerLogic.createRecord(
+            canonicalAnimeKey = canonicalAnimeKey,
+            sourceId = sourceId,
+            dubStatus = dubStatus,
+            stream = stream,
+            nowMs = System.currentTimeMillis()
+        )
+        val next = _lastWorkingServers.value.toMutableMap()
+        next[key] = record
+        val trimmed = if (next.size > MAX_LAST_WORKING_SERVERS) {
+            next.entries
+                .sortedByDescending { it.value.updatedAtMs }
+                .take(MAX_LAST_WORKING_SERVERS)
+                .associate { it.key to it.value }
+        } else {
+            next
+        }
+        _lastWorkingServers.value = trimmed
+        persistLastWorkingServers(trimmed)
+    }
+
     fun isSaved(animeId: String, anilistId: Int? = null): Boolean {
         val resolvedAid = anilistId?.takeIf { it > 0 } ?: resolveCanonicalAniListId(animeId)
         return _savedAnime.value.any { entry ->
@@ -847,6 +1005,55 @@ class OtakuLibraryStore(context: Context) {
         }
         _episodeProgress.value = trimmed
         persistEpisodeProgress(trimmed)
+
+        if (safeDelta > 0L) {
+            val dayKey = DataDashboardLogic.formatLocalDayKey(now)
+            val nextDaily = DataDashboardLogic.mergeDailyWatchTime(_dailyWatchTime.value, dayKey, safeDelta)
+            _dailyWatchTime.value = nextDaily
+            persistDailyWatchTime(nextDaily)
+
+            // Real playback progress automatically restores a previously dismissed anime to Continue Watching
+            val canonicalKey = EpisodeCompletionLogic.canonicalAnimeKey(
+                anilistId = resolvedAniListId,
+                sourceId = anime.sourceId,
+                animeId = anime.id
+            )
+            if (canonicalKey in _dismissedContinueWatching.value) {
+                val restored = ContinueWatchingLogic.restore(_dismissedContinueWatching.value, canonicalKey)
+                _dismissedContinueWatching.value = restored
+                persistDismissedContinueWatching(restored)
+            }
+        }
+    }
+
+    fun dismissFromContinueWatching(entry: WatchHistoryEntry, nowMs: Long = System.currentTimeMillis()) {
+        val canonicalKey = ContinueWatchingLogic.canonicalKey(entry)
+        val next = ContinueWatchingLogic.dismiss(_dismissedContinueWatching.value, canonicalKey, nowMs)
+        _dismissedContinueWatching.value = next
+        persistDismissedContinueWatching(next)
+    }
+
+    fun restoreToContinueWatching(entry: WatchHistoryEntry) {
+        val canonicalKey = ContinueWatchingLogic.canonicalKey(entry)
+        val next = ContinueWatchingLogic.restore(_dismissedContinueWatching.value, canonicalKey)
+        if (next != _dismissedContinueWatching.value) {
+            _dismissedContinueWatching.value = next
+            persistDismissedContinueWatching(next)
+        }
+    }
+
+    fun togglePinnedAnime(entry: PinnedAnimeEntry) {
+        val next = PinnedAnimeLogic.toggle(_pinnedAnime.value, entry)
+        _pinnedAnime.value = next
+        persistPinnedAnime(next)
+    }
+
+    fun unpinAnime(canonicalKey: String) {
+        val next = PinnedAnimeLogic.unpin(_pinnedAnime.value, canonicalKey)
+        if (next != _pinnedAnime.value) {
+            _pinnedAnime.value = next
+            persistPinnedAnime(next)
+        }
     }
 
     /**
@@ -1090,6 +1297,7 @@ class OtakuLibraryStore(context: Context) {
             put("preferredSubtitleLanguage", updated.preferredSubtitleLanguage.ifBlank {
                 com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE
             })
+            put("volumeBoostEnabled", updated.volumeBoostEnabled)
         }
         prefs.edit().putString(KEY_PLAYER_PREFS, obj.toString()).apply()
     }
@@ -1296,6 +1504,97 @@ class OtakuLibraryStore(context: Context) {
         prefs.edit().putString(KEY_EPISODE_PROGRESS, root.toString()).apply()
     }
 
+    private fun loadDailyWatchTime(): Map<String, Long> {
+        val raw = prefs.getString(KEY_DAILY_WATCH_TIME, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = LinkedHashMap<String, Long>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optLong(k, 0L)
+                if (k.isNotBlank() && v > 0L) map[k] = v
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistDailyWatchTime(map: Map<String, Long>) {
+        val obj = JSONObject()
+        map.forEach { (dayKey, ms) ->
+            if (ms > 0L) obj.put(dayKey, ms)
+        }
+        prefs.edit().putString(KEY_DAILY_WATCH_TIME, obj.toString()).apply()
+    }
+
+    private fun loadDismissedContinueWatching(): Map<String, Long> {
+        val raw = prefs.getString(KEY_DISMISSED_CONTINUE_WATCHING, null) ?: return emptyMap()
+        return runCatching {
+            val obj = JSONObject(raw)
+            val map = LinkedHashMap<String, Long>()
+            val keys = obj.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val v = obj.optLong(k, 0L)
+                if (k.isNotBlank() && v > 0L) map[k] = v
+            }
+            map
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistDismissedContinueWatching(map: Map<String, Long>) {
+        val obj = JSONObject()
+        map.forEach { (key, ms) ->
+            if (key.isNotBlank() && ms > 0L) obj.put(key, ms)
+        }
+        prefs.edit().putString(KEY_DISMISSED_CONTINUE_WATCHING, obj.toString()).apply()
+    }
+
+    private fun loadPinnedAnime(): List<PinnedAnimeEntry> {
+        val raw = prefs.getString(KEY_PINNED_ANIME, null) ?: return emptyList()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = ArrayList<PinnedAnimeEntry>(arr.length())
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val key = o.optString("canonicalKey").takeIf { it.isNotBlank() } ?: continue
+                val animeId = o.optString("animeId").takeIf { it.isNotBlank() } ?: continue
+                list += PinnedAnimeEntry(
+                    canonicalKey = key,
+                    anilistId = if (o.has("anilistId") && !o.isNull("anilistId")) o.optInt("anilistId").takeIf { it > 0 } else null,
+                    animeId = animeId,
+                    animeUrl = o.optString("animeUrl"),
+                    title = o.optString("title").ifBlank { "Untitled" },
+                    thumbnailUrl = o.optString("thumbnailUrl").takeIf { it.isNotBlank() },
+                    sourceId = o.optString("sourceId"),
+                    sourceName = o.optString("sourceName"),
+                    pinnedAtMs = o.optLong("pinnedAtMs", 0L)
+                )
+            }
+            PinnedAnimeLogic.deduplicate(list)
+        }.getOrDefault(emptyList())
+    }
+
+    private fun persistPinnedAnime(list: List<PinnedAnimeEntry>) {
+        val arr = JSONArray()
+        PinnedAnimeLogic.deduplicate(list).forEach { e ->
+            arr.put(
+                JSONObject().apply {
+                    put("canonicalKey", e.canonicalKey)
+                    e.anilistId?.takeIf { it > 0 }?.let { put("anilistId", it) }
+                    put("animeId", e.animeId)
+                    put("animeUrl", e.animeUrl)
+                    put("title", e.title)
+                    e.thumbnailUrl?.let { put("thumbnailUrl", it) }
+                    put("sourceId", e.sourceId)
+                    put("sourceName", e.sourceName)
+                    put("pinnedAtMs", e.pinnedAtMs)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_PINNED_ANIME, arr.toString()).apply()
+    }
+
     private fun loadSearchHistory(): List<String> {
         val raw = prefs.getString(KEY_SEARCH_HISTORY, null) ?: return emptyList()
         return runCatching {
@@ -1361,7 +1660,8 @@ class OtakuLibraryStore(context: Context) {
                     com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE
                 ).ifBlank {
                     com.jeiziproductions.yipyip.otaku.core.player.SmartLanguageLogic.DEFAULT_SUBTITLE_LANGUAGE
-                }
+                },
+                volumeBoostEnabled = o.optBoolean("volumeBoostEnabled", true)
             )
         }.getOrDefault(PlayerPreferences())
     }
@@ -1556,14 +1856,67 @@ class OtakuLibraryStore(context: Context) {
         prefs.edit().putString(KEY_AUTO_OPT_OUT_KEYS, arr.toString()).apply()
     }
 
+    private fun loadLastWorkingServers(): Map<String, com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerRecord> {
+        val raw = prefs.getString(KEY_LAST_WORKING_SERVERS, null) ?: return emptyMap()
+        return runCatching {
+            val root = JSONObject(raw)
+            val result = LinkedHashMap<String, com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerRecord>()
+            val keys = root.keys()
+            while (keys.hasNext()) {
+                val k = keys.next()
+                val o = root.optJSONObject(k) ?: continue
+                val animeKey = o.optString("canonicalAnimeKey")
+                val sourceId = o.optString("sourceId")
+                if (animeKey.isBlank() || sourceId.isBlank()) continue
+                result[k] = com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerRecord(
+                    canonicalAnimeKey = animeKey,
+                    sourceId = sourceId,
+                    dubVariant = o.optString("dubVariant"),
+                    serverName = o.optString("serverName").takeIf { it.isNotBlank() },
+                    serverHost = o.optString("serverHost").takeIf { it.isNotBlank() },
+                    preferredQuality = o.optString("preferredQuality").takeIf { it.isNotBlank() },
+                    preferredFormat = o.optString("preferredFormat").takeIf { it.isNotBlank() },
+                    updatedAtMs = o.optLong("updatedAtMs", 0L)
+                )
+            }
+            result
+        }.getOrDefault(emptyMap())
+    }
+
+    private fun persistLastWorkingServers(
+        map: Map<String, com.jeiziproductions.yipyip.otaku.core.player.LastWorkingServerRecord>
+    ) {
+        val root = JSONObject()
+        map.forEach { (k, r) ->
+            root.put(
+                k,
+                JSONObject().apply {
+                    put("canonicalAnimeKey", r.canonicalAnimeKey)
+                    put("sourceId", r.sourceId)
+                    put("dubVariant", r.dubVariant)
+                    r.serverName?.let { put("serverName", it) }
+                    r.serverHost?.let { put("serverHost", it) }
+                    r.preferredQuality?.let { put("preferredQuality", it) }
+                    r.preferredFormat?.let { put("preferredFormat", it) }
+                    put("updatedAtMs", r.updatedAtMs)
+                }
+            )
+        }
+        prefs.edit().putString(KEY_LAST_WORKING_SERVERS, root.toString()).apply()
+    }
+
     companion object {
         private const val PREFS_NAME = "yipyip_otaku_library_prefs"
         private const val KEY_SAVED = "saved_anime"
         private const val KEY_HISTORY = "watch_history"
         private const val KEY_EPISODE_PROGRESS = "episode_progress"
+        private const val KEY_DAILY_WATCH_TIME = "daily_watch_time_ms"
+        private const val KEY_DISMISSED_CONTINUE_WATCHING = "dismissed_continue_watching_ms"
+        private const val KEY_PINNED_ANIME = "pinned_anime"
         private const val KEY_SEARCH_HISTORY = "search_history"
         private const val KEY_PLAYER_PREFS = "player_prefs"
         private const val KEY_ANIME_PREFS = "anime_playback_prefs"
+        private const val KEY_LAST_WORKING_SERVERS = "last_working_playback_servers"
         private const val KEY_ANILIST_MAP = "anilist_mappings"
         private const val KEY_ANILIST_LINKS = "anilist_provider_links"
         private const val KEY_SUB_OFFSETS = "subtitle_offsets"
@@ -1573,5 +1926,6 @@ class OtakuLibraryStore(context: Context) {
         private const val MAX_HISTORY = 100
         private const val MAX_EPISODE_PROGRESS = 500
         private const val MAX_SEARCH_HISTORY = 12
+        private const val MAX_LAST_WORKING_SERVERS = 200
     }
 }

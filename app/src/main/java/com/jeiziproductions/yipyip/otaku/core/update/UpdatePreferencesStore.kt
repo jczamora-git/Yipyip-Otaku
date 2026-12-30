@@ -52,9 +52,17 @@ class UpdatePreferencesStore(context: Context) {
         return prefs.getString(KEY_DISMISSED_TAG, null) == tagName
     }
 
+    fun getDismissedTag(): String? = prefs.getString(KEY_DISMISSED_TAG, null)
+
     fun dismissRelease(tagName: String) {
         prefs.edit()
             .putString(KEY_DISMISSED_TAG, tagName)
+            .apply()
+    }
+
+    fun clearDismissedRelease() {
+        prefs.edit()
+            .remove(KEY_DISMISSED_TAG)
             .apply()
     }
 

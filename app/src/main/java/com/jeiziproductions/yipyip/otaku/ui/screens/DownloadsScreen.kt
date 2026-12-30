@@ -94,6 +94,26 @@ fun groupCompletedDownloadsByAnime(records: List<DownloadRecord>): List<Download
         .sortedByDescending { it.latestActivityMs }
 }
 
+private val REDUNDANT_DUB_PREFIX = Regex("^\\s*[\\[\\(](sub|subbed|dub|dubbed)[\\]\\)]\\s*[-·:]?\\s*", RegexOption.IGNORE_CASE)
+
+/**
+ * Removes redundant leading `[Subbed]` / `[Dubbed]` prefixes for display only when
+ * the same information is already rendered as a badge. Never mutates stored records.
+ */
+fun formatOfflineEpisodeTitle(rawTitle: String, dubStatus: String?): String {
+    val trimmed = rawTitle.trim()
+    if (trimmed.isEmpty()) return "Episode"
+    if (dubStatus.isNullOrBlank()) return trimmed
+    val cleaned = REDUNDANT_DUB_PREFIX.replace(trimmed, "").trim()
+    return cleaned.ifEmpty { trimmed }
+}
+
+fun formatEpisodeNumberLabel(episodeNumber: Float?): String? {
+    if (episodeNumber == null || episodeNumber <= 0f) return null
+    val asInt = episodeNumber.toInt()
+    return if (episodeNumber == asInt.toFloat()) "$asInt" else episodeNumber.toString()
+}
+
 @Composable
 fun DownloadsOverviewScreen(
     records: List<DownloadRecord>,
@@ -106,7 +126,8 @@ fun DownloadsOverviewScreen(
     onCancel: (String) -> Unit,
     onRetry: (String) -> Unit,
     onRemove: (String) -> Unit,
-    onChooseAnother: (DownloadRecord) -> Unit = {}
+    onChooseAnother: (DownloadRecord) -> Unit = {},
+    onDiscoverAnime: (() -> Unit)? = null
 ) {
     val animeGroups = remember(records) { groupCompletedDownloadsByAnime(records) }
     val queueItems = remember(records) {
@@ -174,64 +195,51 @@ fun DownloadsOverviewScreen(
             }
         }
 
-        // Storage Overview card
-        item(key = "dl_storage") {
-            Surface(
-                color = OtakuColors.Surface,
-                shape = RoundedCornerShape(OtakuMetrics.CardRadius),
-                border = BorderStroke(0.7.dp, OtakuColors.Border),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OtakuMetrics.ScreenHorizontal)
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+        // Compact Storage Summary card (shown only when downloads/queue exist)
+        if (hasAny) {
+            item(key = "dl_storage") {
+                Surface(
+                    color = OtakuColors.Surface,
+                    shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                    border = BorderStroke(0.7.dp, OtakuColors.Border),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = OtakuMetrics.ScreenHorizontal)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "STORAGE OVERVIEW",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OtakuColors.TextMuted
-                            )
-                            Text(
-                                text = "${DownloadLogic.formatBytes(stats.totalDownloadedBytes)} downloaded",
+                                text = "${stats.completedCount} offline episode${if (stats.completedCount == 1) "" else "s"}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.SemiBold,
                                 color = OtakuColors.TextPrimary
                             )
+                            Text(
+                                text = buildString {
+                                    append(DownloadLogic.formatBytes(stats.totalDownloadedBytes))
+                                    append(" used")
+                                    if (stats.activeCount > 0) {
+                                        append(" · ${stats.activeCount} active")
+                                    }
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextSecondary
+                            )
                         }
-                        Text(
-                            text = if (stats.availableDeviceBytes > 0L) {
-                                "${DownloadLogic.formatBytes(stats.availableDeviceBytes)} free"
-                            } else "Storage unavailable",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = OtakuColors.TextSecondary
-                        )
+                        if (stats.availableDeviceBytes > 0L) {
+                            Text(
+                                text = "${DownloadLogic.formatBytes(stats.availableDeviceBytes)} free",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = OtakuColors.TextMuted
+                            )
+                        }
                     }
-                    val totalPool = stats.totalDownloadedBytes + stats.availableDeviceBytes
-                    if (totalPool > 0L && stats.totalDownloadedBytes > 0L) {
-                        val fraction = (stats.totalDownloadedBytes.toFloat() / totalPool.toFloat()).coerceIn(0.01f, 1f)
-                        LinearProgressIndicator(
-                            progress = { fraction },
-                            color = OtakuColors.Accent,
-                            trackColor = OtakuColors.SurfaceHighlight,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(4.dp)
-                                .clip(RoundedCornerShape(2.dp))
-                        )
-                    }
-                    Text(
-                        text = "${stats.completedCount} completed episode${if (stats.completedCount == 1) "" else "s"} · ${stats.activeCount} active",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OtakuColors.TextMuted
-                    )
                 }
             }
         }
@@ -239,31 +247,24 @@ fun DownloadsOverviewScreen(
         if (!hasAny) {
             item(key = "dl_empty") {
                 OtakuEmptyState(
-                    title = "No downloads yet.",
-                    description = "Download episodes from an anime's Watch page to enjoy them offline.",
+                    title = "No downloads yet",
+                    description = "Downloaded episodes will appear here for offline viewing.",
+                    actionLabel = if (onDiscoverAnime != null) "Discover Anime" else null,
+                    onAction = onDiscoverAnime,
                     modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = 24.dp)
                 )
             }
         } else {
-            // Download Queue
-            item(key = "dl_queue_header") {
-                Text(
-                    text = "DOWNLOAD QUEUE",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = OtakuColors.TextMuted,
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                )
-            }
-            if (queueItems.isEmpty()) {
-                item(key = "dl_queue_empty") {
+            // Conditional Download Queue (hidden when no queued/active/paused/failed jobs)
+            if (queueItems.isNotEmpty()) {
+                item(key = "dl_queue_header") {
                     Text(
-                        text = "No active downloads.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OtakuColors.TextSecondary,
+                        text = "DOWNLOAD QUEUE",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = OtakuColors.TextMuted,
                         modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                     )
                 }
-            } else {
                 items(queueItems, key = { "q_${it.downloadId}" }) { record ->
                     DownloadQueueRow(
                         record = record,
@@ -562,6 +563,7 @@ fun AnimeDownloadDetailsScreen(
 
     var pendingDeleteSingle by remember { mutableStateOf<DownloadRecord?>(null) }
     var showDeleteAllConfirm by remember { mutableStateOf(false) }
+    var showHeaderMenu by remember { mutableStateOf(false) }
     var detailsTarget by remember { mutableStateOf<DownloadRecord?>(null) }
 
     LazyColumn(
@@ -587,7 +589,7 @@ fun AnimeDownloadDetailsScreen(
                     )
                 }
                 Text(
-                    text = title,
+                    text = "Offline Episodes",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
                     color = OtakuColors.TextPrimary,
@@ -596,18 +598,33 @@ fun AnimeDownloadDetailsScreen(
                     modifier = Modifier.weight(1f)
                 )
                 if (animeRecords.isNotEmpty()) {
-                    IconButton(onClick = { showDeleteAllConfirm = true }, modifier = Modifier.size(48.dp)) {
-                        Icon(
-                            imageVector = OtakuIcons.Trash,
-                            contentDescription = "Delete all downloaded episodes",
-                            tint = OtakuColors.TextSecondary
-                        )
+                    Box {
+                        IconButton(onClick = { showHeaderMenu = true }, modifier = Modifier.size(48.dp)) {
+                            Icon(
+                                imageVector = OtakuIcons.MoreVertical,
+                                contentDescription = "More options",
+                                tint = OtakuColors.TextPrimary
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = showHeaderMenu,
+                            onDismissRequest = { showHeaderMenu = false },
+                            containerColor = OtakuColors.SurfaceElevated
+                        ) {
+                            DropdownMenuItem(
+                                text = { Text("Delete All Downloads", color = OtakuColors.TextPrimary) },
+                                onClick = {
+                                    showHeaderMenu = false
+                                    showDeleteAllConfirm = true
+                                }
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // Hero card
+        // Compact anime summary card
         item(key = "add_hero") {
             Surface(
                 color = OtakuColors.Surface,
@@ -618,13 +635,13 @@ fun AnimeDownloadDetailsScreen(
                     .padding(horizontal = OtakuMetrics.ScreenHorizontal)
             ) {
                 Row(
-                    modifier = Modifier.padding(12.dp),
+                    modifier = Modifier.padding(10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Box(
                         modifier = Modifier
-                            .width(64.dp)
+                            .width(48.dp)
                             .aspectRatio(2f / 3f)
                             .clip(RoundedCornerShape(8.dp))
                             .background(OtakuColors.SurfaceElevated),
@@ -641,11 +658,15 @@ fun AnimeDownloadDetailsScreen(
                             Icon(
                                 imageVector = OtakuIcons.Download,
                                 contentDescription = null,
-                                tint = OtakuColors.TextMuted
+                                tint = OtakuColors.TextMuted,
+                                modifier = Modifier.size(18.dp)
                             )
                         }
                     }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Text(
                             text = title,
                             style = MaterialTheme.typography.titleSmall,
@@ -655,14 +676,9 @@ fun AnimeDownloadDetailsScreen(
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "${completed.size} downloaded episode${if (completed.size == 1) "" else "s"}",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = OtakuColors.TextSecondary
-                        )
-                        Text(
-                            text = DownloadLogic.formatBytes(totalBytes),
+                            text = "${completed.size} episode${if (completed.size == 1) "" else "s"} · ${DownloadLogic.formatBytes(totalBytes)}",
                             style = MaterialTheme.typography.labelSmall,
-                            color = OtakuColors.TextMuted
+                            color = OtakuColors.TextSecondary
                         )
                     }
                 }
@@ -672,7 +688,7 @@ fun AnimeDownloadDetailsScreen(
         if (animeRecords.isEmpty()) {
             item(key = "add_empty") {
                 OtakuEmptyState(
-                    title = "No downloaded episodes.",
+                    title = "No downloaded episodes",
                     description = "Episodes downloaded for this anime will appear here.",
                     modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = 20.dp)
                 )
@@ -681,6 +697,8 @@ fun AnimeDownloadDetailsScreen(
             items(animeRecords, key = { it.downloadId }) { record ->
                 var menuOpen by remember { mutableStateOf(false) }
                 val isPlayable = record.state == DownloadState.COMPLETED && !record.isFileMissing
+                val displayTitle = formatOfflineEpisodeTitle(record.episodeName, record.dubStatus)
+                val episodeNumLabel = formatEpisodeNumberLabel(record.episodeNumber)
                 Surface(
                     color = OtakuColors.SurfaceElevated,
                     shape = RoundedCornerShape(OtakuMetrics.CardRadius),
@@ -693,23 +711,57 @@ fun AnimeDownloadDetailsScreen(
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                            .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        if (episodeNumLabel != null) {
+                            Surface(
+                                color = OtakuColors.Surface,
+                                shape = RoundedCornerShape(8.dp),
+                                border = BorderStroke(0.6.dp, OtakuColors.Border),
+                                modifier = Modifier.size(34.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = episodeNumLabel,
+                                        style = MaterialTheme.typography.labelMedium.copy(fontFeatureSettings = "tnum"),
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = OtakuColors.TextPrimary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                         Column(
                             modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
+                            Text(
+                                text = displayTitle,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                color = OtakuColors.TextPrimary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
+                                val meta = if (record.isFileMissing) {
+                                    "File unavailable on device"
+                                } else {
+                                    listOfNotNull(
+                                        record.quality,
+                                        DownloadLogic.formatBytes(record.bytesDownloaded),
+                                        if (record.state != DownloadState.COMPLETED) record.state.label else null
+                                    ).joinToString(" · ")
+                                }
                                 Text(
-                                    text = record.episodeName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    fontWeight = FontWeight.Medium,
-                                    color = OtakuColors.TextPrimary,
+                                    text = meta,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f, fill = false)
@@ -722,34 +774,18 @@ fun AnimeDownloadDetailsScreen(
                                     )
                                 }
                             }
-                            val meta = if (record.isFileMissing) {
-                                "This downloaded episode is no longer available on your device."
-                            } else {
-                                listOfNotNull(
-                                    record.quality,
-                                    DownloadLogic.formatBytes(record.bytesDownloaded),
-                                    if (record.state != DownloadState.COMPLETED) record.state.label else null
-                                ).joinToString(" · ")
-                            }
-                            Text(
-                                text = meta,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = OtakuColors.TextSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
                         if (isPlayable) {
-                            IconButton(onClick = { onPlayOffline(record) }, modifier = Modifier.size(40.dp)) {
+                            IconButton(onClick = { onPlayOffline(record) }, modifier = Modifier.size(44.dp)) {
                                 Icon(
                                     imageVector = OtakuIcons.Play,
                                     contentDescription = "Play offline",
                                     tint = OtakuColors.TextPrimary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(20.dp)
                                 )
                             }
                         } else if (record.state == DownloadState.FAILED) {
-                            IconButton(onClick = { onRetry(record.downloadId) }, modifier = Modifier.size(40.dp)) {
+                            IconButton(onClick = { onRetry(record.downloadId) }, modifier = Modifier.size(44.dp)) {
                                 Icon(
                                     imageVector = OtakuIcons.Refresh,
                                     contentDescription = "Retry download",
@@ -759,7 +795,7 @@ fun AnimeDownloadDetailsScreen(
                             }
                         }
                         Box {
-                            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(40.dp)) {
+                            IconButton(onClick = { menuOpen = true }, modifier = Modifier.size(44.dp)) {
                                 Icon(
                                     imageVector = OtakuIcons.MoreVertical,
                                     contentDescription = "Episode download options",
@@ -772,15 +808,6 @@ fun AnimeDownloadDetailsScreen(
                                 onDismissRequest = { menuOpen = false },
                                 containerColor = OtakuColors.SurfaceElevated
                             ) {
-                                if (isPlayable) {
-                                    DropdownMenuItem(
-                                        text = { Text("Play Offline", color = OtakuColors.TextPrimary) },
-                                        onClick = {
-                                            menuOpen = false
-                                            onPlayOffline(record)
-                                        }
-                                    )
-                                }
                                 DropdownMenuItem(
                                     text = { Text("Download Details", color = OtakuColors.TextPrimary) },
                                     onClick = {

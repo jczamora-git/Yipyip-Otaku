@@ -23,6 +23,9 @@ class RecommendationStore(context: Context) {
     private val _rejected = MutableStateFlow(loadSnapshots(KEY_REJECTED))
     val rejected: StateFlow<Map<Int, RecommendationSnapshot>> = _rejected.asStateFlow()
 
+    private val _hiddenGroups = MutableStateFlow(loadSnapshots(KEY_HIDDEN_GROUPS))
+    val hiddenGroups: StateFlow<Map<Int, RecommendationSnapshot>> = _hiddenGroups.asStateFlow()
+
     private val _preferences = MutableStateFlow(loadPrefs())
     val preferences: StateFlow<RecommendationPreferences> = _preferences.asStateFlow()
 
@@ -67,6 +70,29 @@ class RecommendationStore(context: Context) {
             .remove(KEY_INTERESTED)
             .remove(KEY_REJECTED)
             .apply()
+    }
+
+    /**
+     * Hides a "Because You Watched" source-anime group independently of individual
+     * Interested / Not-for-me feedback, watch history, and Library state.
+     */
+    fun hideGroup(snapshot: RecommendationSnapshot) {
+        if (snapshot.anilistId <= 0) return
+        val next = _hiddenGroups.value + (snapshot.anilistId to snapshot)
+        _hiddenGroups.value = next
+        persistSnapshots(KEY_HIDDEN_GROUPS, next)
+    }
+
+    fun restoreGroup(anilistId: Int) {
+        if (anilistId <= 0) return
+        val next = _hiddenGroups.value - anilistId
+        _hiddenGroups.value = next
+        persistSnapshots(KEY_HIDDEN_GROUPS, next)
+    }
+
+    fun clearHiddenGroups() {
+        _hiddenGroups.value = emptyMap()
+        prefs.edit().remove(KEY_HIDDEN_GROUPS).apply()
     }
 
     fun setPersonalizedEnabled(enabled: Boolean) {
@@ -159,6 +185,7 @@ class RecommendationStore(context: Context) {
         private const val PREFS_NAME = "yipyip_otaku_recommendations_prefs"
         private const val KEY_INTERESTED = "interested_snapshots"
         private const val KEY_REJECTED = "rejected_snapshots"
+        private const val KEY_HIDDEN_GROUPS = "hidden_group_snapshots"
         private const val KEY_PERSONALIZED_ENABLED = "personalized_enabled"
         private const val KEY_SURPRISE_ENABLED = "surprise_enabled"
         private const val KEY_LAST_SURPRISE_MS = "last_surprise_shown_ms"

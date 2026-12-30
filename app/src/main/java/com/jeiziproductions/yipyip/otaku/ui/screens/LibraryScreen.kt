@@ -1,12 +1,19 @@
 package com.jeiziproductions.yipyip.otaku.ui.screens
 
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -16,20 +23,38 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.jeiziproductions.yipyip.otaku.core.downloads.DownloadLogic
 import com.jeiziproductions.yipyip.otaku.core.library.CustomCollection
+import com.jeiziproductions.yipyip.otaku.core.library.LibraryFilterLogic
 import com.jeiziproductions.yipyip.otaku.core.library.LibraryStatus
 import com.jeiziproductions.yipyip.otaku.core.library.SavedAnimeEntry
 import com.jeiziproductions.yipyip.otaku.core.library.WatchHistoryEntry
+import com.jeiziproductions.yipyip.otaku.core.library.WatchlistFilter
 import com.jeiziproductions.yipyip.otaku.ui.app.OtakuAppState
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuAdaptiveModal
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuCompactDropdown
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuEmptyState
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuIconButton
+import com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPageHeader
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPosterCard
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuPosterVariant
@@ -38,24 +63,54 @@ import com.jeiziproductions.yipyip.otaku.ui.components.OtakuSectionHeader
 import com.jeiziproductions.yipyip.otaku.ui.components.OtakuTextButton
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuColors
 import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
+import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMotion
 
 enum class LibraryCategory(val title: String) {
+    ALL_WATCHLIST("All Watchlist"),
     WATCHING("Watching"),
     PLAN_TO_WATCH("Plan to Watch"),
     COMPLETED("Completed"),
     ON_HOLD("On Hold"),
     FAVORITES("Favorites"),
     DROPPED("Dropped"),
-    HISTORY("Watch History")
+    HISTORY("Watch History");
+
+    fun isWatchlistCategory(): Boolean = when (this) {
+        ALL_WATCHLIST, WATCHING, PLAN_TO_WATCH, COMPLETED, ON_HOLD, DROPPED -> true
+        FAVORITES, HISTORY -> false
+    }
+
+    fun toWatchlistFilter(): WatchlistFilter? = when (this) {
+        ALL_WATCHLIST -> WatchlistFilter.ALL
+        WATCHING -> WatchlistFilter.WATCHING
+        PLAN_TO_WATCH -> WatchlistFilter.PLAN_TO_WATCH
+        COMPLETED -> WatchlistFilter.COMPLETED
+        ON_HOLD -> WatchlistFilter.ON_HOLD
+        DROPPED -> WatchlistFilter.DROPPED
+        FAVORITES, HISTORY -> null
+    }
+}
+
+private fun WatchlistFilter.toLibraryCategory(): LibraryCategory = when (this) {
+    WatchlistFilter.ALL -> LibraryCategory.ALL_WATCHLIST
+    WatchlistFilter.WATCHING -> LibraryCategory.WATCHING
+    WatchlistFilter.PLAN_TO_WATCH -> LibraryCategory.PLAN_TO_WATCH
+    WatchlistFilter.COMPLETED -> LibraryCategory.COMPLETED
+    WatchlistFilter.ON_HOLD -> LibraryCategory.ON_HOLD
+    WatchlistFilter.DROPPED -> LibraryCategory.DROPPED
 }
 
 private val LibraryCarouselPosterWidth = 124.dp
+private val LibraryCollectionCardWidth = 132.dp
 
 /**
- * Discover-style sectioned Library screen:
- * - Preserves category sections (Watching, Completed, Plan to Watch, On Hold, Dropped, Favorites, Watch History).
- * - Uses shared `OtakuPageHeader`, `OtakuSearchField`, `OtakuSectionHeader`, and `OtakuPosterCard`.
- * - Local title search only (no network calls).
+ * Discovery-style sectioned Library screen:
+ * - Watchlist (with compact status dropdown, default Watching) + See All
+ * - My Collections (horizontal folder cards + New Collection) + See All
+ * - Favorites (horizontal poster carousel) + See All
+ * - Downloads (compact offline summary card)
+ *
+ * Intentionally excludes Continue Watching and Watch History (kept on Home / Data).
  */
 @Composable
 fun LibraryScreen(
@@ -63,56 +118,54 @@ fun LibraryScreen(
     onOpenSearch: () -> Unit,
     onOpenCategory: (LibraryCategory) -> Unit,
     onOpenSaved: (SavedAnimeEntry) -> Unit,
-    onOpenHistoryDetails: (WatchHistoryEntry) -> Unit,
+    onOpenHistoryDetails: (WatchHistoryEntry) -> Unit = {},
     onOpenCollection: (CustomCollection) -> Unit = {},
     onCreateCollection: (name: String, description: String) -> Unit = { _, _ -> },
+    onOpenInterestedAll: () -> Unit = {},
+    onOpenAniListAnime: (com.jeiziproductions.yipyip.otaku.core.anilist.AniListMedia) -> Unit = {},
     downloadCompletedCount: Int = 0,
     downloadActiveCount: Int = 0,
-    onOpenDownloads: () -> Unit = {}
+    downloadTotalBytes: Long = 0L,
+    onOpenDownloads: () -> Unit = {},
+    onShareLibrary: () -> Unit = {}
 ) {
-    var localQuery by remember { mutableStateOf("") }
+    var localQuery by rememberSaveable { mutableStateOf("") }
+    var selectedWatchlistFilterName by rememberSaveable { mutableStateOf(WatchlistFilter.DEFAULT.name) }
+    val selectedWatchlistFilter = remember(selectedWatchlistFilterName) {
+        WatchlistFilter.entries.firstOrNull { it.name == selectedWatchlistFilterName } ?: WatchlistFilter.DEFAULT
+    }
     var showCreateCollectionModal by remember { mutableStateOf(false) }
+    var showAllCollectionsModal by remember { mutableStateOf(false) }
     val q = localQuery.trim()
 
-    fun matchesSaved(entry: SavedAnimeEntry): Boolean =
-        q.isEmpty() || entry.title.contains(q, ignoreCase = true) || entry.sourceName.contains(q, ignoreCase = true)
+    val collectionIndex = remember(state.customCollections) {
+        LibraryFilterLogic.buildCollectionMembershipIndex(state.customCollections)
+    }
 
-    fun matchesHistory(entry: WatchHistoryEntry): Boolean =
-        q.isEmpty() || entry.animeTitle.contains(q, ignoreCase = true) || entry.sourceName.contains(q, ignoreCase = true)
+    val watchlistItems = remember(state.savedAnime, selectedWatchlistFilter, q, collectionIndex) {
+        LibraryFilterLogic.filterWatchlist(
+            savedAnime = state.savedAnime,
+            filter = selectedWatchlistFilter,
+            query = q,
+            collectionIndex = collectionIndex
+        )
+    }
 
-    val watching = remember(state.savedAnime, q) {
-        state.savedAnime.filter { it.status == LibraryStatus.WATCHING && matchesSaved(it) }
-    }
-    val planToWatch = remember(state.savedAnime, q) {
-        state.savedAnime.filter { it.status == LibraryStatus.PLAN_TO_WATCH && matchesSaved(it) }
-    }
-    val completed = remember(state.savedAnime, q) {
-        state.savedAnime.filter { it.status == LibraryStatus.COMPLETED && matchesSaved(it) }
-    }
-    val onHold = remember(state.savedAnime, q) {
-        state.savedAnime.filter { it.status == LibraryStatus.ON_HOLD && matchesSaved(it) }
-    }
-    val favorites = remember(state.savedAnime, q) {
-        state.savedAnime.filter { it.isFavorite && matchesSaved(it) }
-    }
-    val dropped = remember(state.savedAnime, q) {
-        state.savedAnime.filter { it.status == LibraryStatus.DROPPED && matchesSaved(it) }
-    }
-    val history = remember(state.watchHistory, q) {
-        state.watchHistory.filter(::matchesHistory)
-    }
     val collections = remember(state.customCollections, q) {
-        if (q.isEmpty()) state.customCollections
-        else state.customCollections.filter {
-            it.name.contains(q, ignoreCase = true) ||
-                it.description.contains(q, ignoreCase = true)
-        }
+        LibraryFilterLogic.filterCollections(state.customCollections, q)
     }
 
-    val isCompletelyEmpty = state.savedAnime.isEmpty() && state.watchHistory.isEmpty() && state.customCollections.isEmpty()
-    val hasNoSearchHits = !isCompletelyEmpty &&
-        collections.isEmpty() && watching.isEmpty() && planToWatch.isEmpty() && completed.isEmpty() &&
-        onHold.isEmpty() && favorites.isEmpty() && dropped.isEmpty() && history.isEmpty()
+    val favorites = remember(state.savedAnime, q, collectionIndex) {
+        LibraryFilterLogic.filterFavorites(
+            savedAnime = state.savedAnime,
+            query = q,
+            collectionIndex = collectionIndex
+        )
+    }
+
+    val showSearchField = state.savedAnime.isNotEmpty() || state.customCollections.isNotEmpty()
+    val hasNoSearchHits = q.isNotEmpty() &&
+        watchlistItems.isEmpty() && collections.isEmpty() && favorites.isEmpty()
 
     LazyColumn(
         modifier = Modifier
@@ -122,70 +175,159 @@ fun LibraryScreen(
         verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space24)
     ) {
         item(key = "library_header") {
-            Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8)) {
-                OtakuPageHeader(title = "Library")
-                if (!isCompletelyEmpty) {
+            Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space12)) {
+                OtakuPageHeader(
+                    title = "Library",
+                    trailing = {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            OtakuIconButton(
+                                onClick = onShareLibrary,
+                                icon = OtakuIcons.Share,
+                                contentDescription = "Share anime shelf",
+                                tint = OtakuColors.TextPrimary,
+                                containerColor = OtakuColors.SurfaceElevated,
+                                borderColor = OtakuColors.Border,
+                                visualSize = 36.dp,
+                                touchTargetSize = 48.dp,
+                                iconSize = 18.dp
+                            )
+                            LibraryDownloadsHeaderButton(
+                                completedCount = downloadCompletedCount,
+                                activeCount = downloadActiveCount,
+                                onClick = onOpenDownloads
+                            )
+                        }
+                    }
+                )
+                if (showSearchField) {
                     OtakuSearchField(
                         value = localQuery,
                         onValueChange = { localQuery = it },
-                        placeholder = "Search library...",
+                        placeholder = "Search your library...",
                         modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                     )
                 }
-                LibraryDownloadsEntryRow(
-                    completedCount = downloadCompletedCount,
-                    activeCount = downloadActiveCount,
-                    onClick = onOpenDownloads,
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                )
             }
         }
 
-        if (isCompletelyEmpty) {
-            item(key = "library_empty") {
-                OtakuEmptyState(
-                    title = "Your library is empty",
-                    description = "Save anime, set a watching status, start an episode, or create a custom collection.",
-                    actionLabel = "Search Anime",
-                    onAction = onOpenSearch,
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                )
-            }
-            item(key = "sec_collections_empty") {
-                Column(
-                    modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal),
-                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)
-                ) {
-                    OtakuSectionHeader(
-                        title = "My Collections",
-                        actionLabel = "+ New",
-                        onAction = { showCreateCollectionModal = true }
-                    )
-                }
-            }
-        } else if (hasNoSearchHits) {
+        if (hasNoSearchHits) {
             item(key = "library_no_hits") {
                 OtakuEmptyState(
                     title = "No matches in library",
-                    description = "No saved titles, watch history, or collections matched \"$q\".",
+                    description = "No watchlist titles, favorites, or collections matched \"$q\".",
                     modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                 )
             }
         } else {
-            // Custom Collections section (playlist-style user organization)
+            // 1. Watchlist section with inline status dropdown + See All
+            item(key = "sec_watchlist") {
+                Column(
+                    verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap),
+                    modifier = Modifier.animateContentSize(
+                        animationSpec = tween(
+                            durationMillis = OtakuMotion.FastMs,
+                            easing = OtakuMotion.StandardEasing
+                        )
+                    )
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = OtakuMetrics.ScreenHorizontal),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = "Watchlist",
+                                style = MaterialTheme.typography.titleLarge,
+                                color = OtakuColors.TextPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            OtakuCompactDropdown(
+                                selectedLabel = selectedWatchlistFilter.label,
+                                options = WatchlistFilter.entries,
+                                selectedOption = selectedWatchlistFilter,
+                                optionLabel = { it.label },
+                                onSelect = { selectedWatchlistFilterName = it.name }
+                            )
+                        }
+                        OtakuTextButton(
+                            onClick = { onOpenCategory(selectedWatchlistFilter.toLibraryCategory()) },
+                            label = "See All",
+                            color = OtakuColors.TextSecondary,
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+
+                    if (watchlistItems.isEmpty()) {
+                        LibrarySectionEmptyCard(
+                            title = if (q.isNotEmpty()) {
+                                "No ${selectedWatchlistFilter.label.lowercase()} matches"
+                            } else {
+                                "Nothing in ${selectedWatchlistFilter.label}"
+                            },
+                            description = if (state.savedAnime.isEmpty()) {
+                                "Discover anime and add titles to your watchlist."
+                            } else {
+                                "Switch the filter or update an anime's status to see it here."
+                            },
+                            actionLabel = if (state.savedAnime.isEmpty()) "Search Anime" else null,
+                            onAction = if (state.savedAnime.isEmpty()) onOpenSearch else null,
+                            modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                        )
+                    } else {
+                        val showProgress = selectedWatchlistFilter == WatchlistFilter.WATCHING ||
+                            selectedWatchlistFilter == WatchlistFilter.ON_HOLD ||
+                            selectedWatchlistFilter == WatchlistFilter.ALL
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                        ) {
+                            items(watchlistItems.take(16), key = { "wl:${it.id}" }) { entry ->
+                                val history = if (showProgress) {
+                                    state.watchHistory.firstOrNull {
+                                        it.animeId == entry.id ||
+                                            (entry.anilistId != null && entry.anilistId > 0 && it.anilistId == entry.anilistId)
+                                    }
+                                } else null
+                                OtakuPosterCard(
+                                    title = entry.title,
+                                    posterUrl = entry.thumbnailUrl,
+                                    subtitle = history?.episodeName ?: entry.status?.label ?: entry.sourceName,
+                                    progressFraction = history?.progressFraction?.takeIf { it > 0f },
+                                    variant = OtakuPosterVariant.STANDARD,
+                                    onClick = { onOpenSaved(entry) },
+                                    modifier = Modifier.width(LibraryCarouselPosterWidth)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 2. My Collections (horizontal folder cards + New Collection) + See All
             if (q.isEmpty() || collections.isNotEmpty()) {
                 item(key = "sec_collections") {
                     Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
                         OtakuSectionHeader(
                             title = "My Collections",
-                            actionLabel = "+ New",
-                            onAction = { showCreateCollectionModal = true },
+                            actionLabel = "See All",
+                            onAction = { showAllCollectionsModal = true },
                             modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
                         )
                         if (collections.isEmpty()) {
-                            OtakuEmptyState(
-                                title = "Create your first collection",
-                                description = "Group anime by genre, mood, or favorites — independent of your watchlist status.",
+                            LibrarySectionEmptyCard(
+                                title = "No collections yet",
+                                description = "Organize anime by genre, mood, or rewatch list.",
                                 actionLabel = "New Collection",
                                 onAction = { showCreateCollectionModal = true },
                                 modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
@@ -199,6 +341,51 @@ fun LibraryScreen(
                                     CollectionCard(
                                         collection = col,
                                         onClick = { onOpenCollection(col) },
+                                        modifier = Modifier.width(LibraryCollectionCardWidth)
+                                    )
+                                }
+                                if (q.isEmpty()) {
+                                    item(key = "col_new_card") {
+                                        NewCollectionCard(
+                                            onClick = { showCreateCollectionModal = true },
+                                            modifier = Modifier.width(LibraryCollectionCardWidth)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Favorites (horizontal poster carousel) + See All
+            if (q.isEmpty() || favorites.isNotEmpty()) {
+                item(key = "sec_favorites") {
+                    Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
+                        OtakuSectionHeader(
+                            title = "Favorites",
+                            actionLabel = "See All",
+                            onAction = { onOpenCategory(LibraryCategory.FAVORITES) },
+                            modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                        )
+                        if (favorites.isEmpty()) {
+                            LibrarySectionEmptyCard(
+                                title = "No favorites yet",
+                                description = "Bookmark anime from Details to keep them close here.",
+                                modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                            )
+                        } else {
+                            LazyRow(
+                                contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                                horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                            ) {
+                                items(favorites.take(16), key = { "fav:${it.id}" }) { entry ->
+                                    OtakuPosterCard(
+                                        title = entry.title,
+                                        posterUrl = entry.thumbnailUrl,
+                                        subtitle = entry.status?.label ?: entry.sourceName,
+                                        variant = OtakuPosterVariant.STANDARD,
+                                        onClick = { onOpenSaved(entry) },
                                         modifier = Modifier.width(LibraryCarouselPosterWidth)
                                     )
                                 }
@@ -207,120 +394,39 @@ fun LibraryScreen(
                     }
                 }
             }
-        }
 
-        if (isCompletelyEmpty || hasNoSearchHits) {
-            if (showCreateCollectionModal) {
-                item(key = "create_col_anchor") {}
-            }
-        } else {
-
-        if (watching.isNotEmpty()) {
-            item(key = "sec_watching") {
-                LibrarySavedSection(
-                    title = "Watching",
-                    items = watching,
-                    watchHistory = state.watchHistory,
-                    showProgress = true,
-                    onSeeAll = { onOpenCategory(LibraryCategory.WATCHING) },
-                    onClickItem = onOpenSaved
-                )
-            }
-        }
-
-        if (planToWatch.isNotEmpty()) {
-            item(key = "sec_plan") {
-                LibrarySavedSection(
-                    title = "Plan to Watch",
-                    items = planToWatch,
-                    watchHistory = state.watchHistory,
-                    showProgress = false,
-                    onSeeAll = { onOpenCategory(LibraryCategory.PLAN_TO_WATCH) },
-                    onClickItem = onOpenSaved
-                )
-            }
-        }
-
-        if (completed.isNotEmpty()) {
-            item(key = "sec_completed") {
-                LibrarySavedSection(
-                    title = "Completed",
-                    items = completed,
-                    watchHistory = state.watchHistory,
-                    showProgress = false,
-                    onSeeAll = { onOpenCategory(LibraryCategory.COMPLETED) },
-                    onClickItem = onOpenSaved
-                )
-            }
-        }
-
-        if (onHold.isNotEmpty()) {
-            item(key = "sec_hold") {
-                LibrarySavedSection(
-                    title = "On Hold",
-                    items = onHold,
-                    watchHistory = state.watchHistory,
-                    showProgress = true,
-                    onSeeAll = { onOpenCategory(LibraryCategory.ON_HOLD) },
-                    onClickItem = onOpenSaved
-                )
-            }
-        }
-
-        if (favorites.isNotEmpty()) {
-            item(key = "sec_favorites") {
-                LibrarySavedSection(
-                    title = "Favorites",
-                    items = favorites,
-                    watchHistory = state.watchHistory,
-                    showProgress = false,
-                    onSeeAll = { onOpenCategory(LibraryCategory.FAVORITES) },
-                    onClickItem = onOpenSaved
-                )
-            }
-        }
-
-        if (dropped.isNotEmpty()) {
-            item(key = "sec_dropped") {
-                LibrarySavedSection(
-                    title = "Dropped",
-                    items = dropped,
-                    watchHistory = state.watchHistory,
-                    showProgress = false,
-                    onSeeAll = { onOpenCategory(LibraryCategory.DROPPED) },
-                    onClickItem = onOpenSaved
-                )
-            }
-        }
-
-        if (history.isNotEmpty()) {
-            item(key = "sec_history") {
-                Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
-                    OtakuSectionHeader(
-                        title = "Watch History",
-                        actionLabel = "See All",
-                        onAction = { onOpenCategory(LibraryCategory.HISTORY) },
-                        modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-                    )
-                    LazyRow(
-                        contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
-                        horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
-                    ) {
-                        items(history.take(12), key = { "hist:${it.animeId}" }) { entry ->
-                            OtakuPosterCard(
-                                title = entry.animeTitle,
-                                posterUrl = entry.thumbnailUrl,
-                                subtitle = entry.episodeName,
-                                progressFraction = entry.progressFraction.takeIf { it > 0f },
-                                variant = OtakuPosterVariant.STANDARD,
-                                onClick = { onOpenHistoryDetails(entry) },
-                                modifier = Modifier.width(LibraryCarouselPosterWidth)
-                            )
+            // 4. Interested (conditional — strictly independent of Favorites & Watchlist)
+            val interestedList = state.interestedRecommendations.values
+                .sortedByDescending { it.savedAtMs }
+                .filter { q.isEmpty() || it.title.contains(q, ignoreCase = true) }
+            if (interestedList.isNotEmpty()) {
+                item(key = "sec_interested") {
+                    Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
+                        OtakuSectionHeader(
+                            title = "Interested",
+                            actionLabel = "See All",
+                            onAction = onOpenInterestedAll,
+                            modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
+                        )
+                        LazyRow(
+                            contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
+                            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
+                        ) {
+                            items(interestedList.take(16), key = { "int_lib:${it.anilistId}" }) { snap ->
+                                val media = remember(snap) { snap.toAniListMedia() }
+                                OtakuPosterCard(
+                                    title = media.displayTitle,
+                                    posterUrl = media.coverImageUrl,
+                                    subtitle = media.genres.take(2).joinToString(" · ").ifBlank { media.format },
+                                    variant = OtakuPosterVariant.STANDARD,
+                                    onClick = { onOpenAniListAnime(media) },
+                                    modifier = Modifier.width(LibraryCarouselPosterWidth)
+                                )
+                            }
                         }
                     }
                 }
             }
-        }
         }
     }
 
@@ -334,126 +440,305 @@ fun LibraryScreen(
             onDismiss = { showCreateCollectionModal = false }
         )
     }
+
+    if (showAllCollectionsModal) {
+        AllCollectionsModal(
+            collections = state.customCollections,
+            onOpenCollection = { col ->
+                showAllCollectionsModal = false
+                onOpenCollection(col)
+            },
+            onNewCollection = {
+                showAllCollectionsModal = false
+                showCreateCollectionModal = true
+            },
+            onDismiss = { showAllCollectionsModal = false }
+        )
+    }
 }
 
 @Composable
-private fun LibraryDownloadsEntryRow(
+private fun LibrarySectionEmptyCard(
+    title: String,
+    description: String,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        color = OtakuColors.Surface,
+        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+        border = BorderStroke(0.6.dp, OtakuColors.Border),
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = OtakuColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OtakuColors.TextSecondary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            if (actionLabel != null && onAction != null) {
+                OtakuTextButton(
+                    onClick = onAction,
+                    label = actionLabel,
+                    color = OtakuColors.TextPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun NewCollectionCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(OtakuMetrics.PosterRadius))
+            .clickable(onClick = onClick),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Surface(
+            color = OtakuColors.Surface,
+            shape = RoundedCornerShape(OtakuMetrics.PosterRadius),
+            border = BorderStroke(0.8.dp, OtakuColors.BorderStrong),
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(1f)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = OtakuIcons.Plus,
+                    contentDescription = "New Collection",
+                    tint = OtakuColors.TextSecondary,
+                    modifier = Modifier.size(28.dp)
+                )
+            }
+        }
+        Text(
+            text = "New Collection",
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.Medium,
+            color = OtakuColors.TextSecondary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun LibraryDownloadsHeaderButton(
     completedCount: Int,
     activeCount: Int,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val subtitle = buildString {
-        append("$completedCount downloaded episode${if (completedCount == 1) "" else "s"}")
-        if (activeCount > 0) append(" · $activeCount active")
+    val description = buildString {
+        append("Downloads, $completedCount completed episode")
+        if (completedCount != 1) append("s")
+        if (activeCount > 0) append(", $activeCount active")
     }
-    androidx.compose.material3.Surface(
-        color = OtakuColors.Surface,
-        shape = androidx.compose.foundation.shape.RoundedCornerShape(OtakuMetrics.CardRadius),
-        border = androidx.compose.foundation.BorderStroke(0.7.dp, OtakuColors.Border),
+    Box(
         modifier = modifier
-            .fillMaxWidth()
+            .size(width = if (completedCount > 0) 64.dp else 48.dp, height = 48.dp)
+            .clip(RoundedCornerShape(24.dp))
             .clickable(onClick = onClick)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center
     ) {
-        androidx.compose.foundation.layout.Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        Surface(
+            color = OtakuColors.SurfaceElevated,
+            shape = RoundedCornerShape(18.dp),
+            border = BorderStroke(0.6.dp, OtakuColors.Border)
         ) {
-            androidx.compose.material3.Icon(
-                imageVector = com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons.Download,
-                contentDescription = null,
-                tint = OtakuColors.TextPrimary,
-                modifier = Modifier.size(20.dp)
-            )
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(1.dp)
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = "Downloads",
-                    style = androidx.compose.material3.MaterialTheme.typography.titleSmall,
-                    color = OtakuColors.TextPrimary
-                )
-                Text(
-                    text = subtitle,
-                    style = androidx.compose.material3.MaterialTheme.typography.labelSmall,
-                    color = OtakuColors.TextSecondary
-                )
+                Box {
+                    Icon(
+                        imageVector = OtakuIcons.Download,
+                        contentDescription = null,
+                        tint = OtakuColors.TextPrimary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    if (activeCount > 0) {
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopEnd)
+                                .size(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(OtakuColors.Accent)
+                        )
+                    }
+                }
+                if (completedCount > 0) {
+                    Text(
+                        text = completedCount.toString(),
+                        style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                        fontWeight = FontWeight.SemiBold,
+                        color = OtakuColors.TextPrimary,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
-            androidx.compose.material3.Icon(
-                imageVector = com.jeiziproductions.yipyip.otaku.ui.components.OtakuIcons.ChevronRight,
-                contentDescription = "Open Downloads",
-                tint = OtakuColors.TextMuted,
-                modifier = Modifier.size(18.dp)
-            )
         }
     }
 }
 
 @Composable
-private fun LibrarySavedSection(
-    title: String,
-    items: List<SavedAnimeEntry>,
-    watchHistory: List<WatchHistoryEntry>,
-    showProgress: Boolean,
-    onSeeAll: () -> Unit,
-    onClickItem: (SavedAnimeEntry) -> Unit
+private fun AllCollectionsModal(
+    collections: List<CustomCollection>,
+    onOpenCollection: (CustomCollection) -> Unit,
+    onNewCollection: () -> Unit,
+    onDismiss: () -> Unit
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(OtakuMetrics.SectionContentGap)) {
-        OtakuSectionHeader(
-            title = title,
-            actionLabel = "See All",
-            onAction = onSeeAll,
-            modifier = Modifier.padding(horizontal = OtakuMetrics.ScreenHorizontal)
-        )
-        LazyRow(
-            contentPadding = PaddingValues(horizontal = OtakuMetrics.ScreenHorizontal),
-            horizontalArrangement = Arrangement.spacedBy(OtakuMetrics.CardGap)
-        ) {
-            items(items.take(12), key = { "${title}:${it.id}" }) { entry ->
-                val history = if (showProgress) {
-                    watchHistory.firstOrNull {
-                        it.animeId == entry.id ||
-                            (entry.anilistId != null && entry.anilistId > 0 && it.anilistId == entry.anilistId)
-                    }
-                } else null
-                OtakuPosterCard(
-                    title = entry.title,
-                    posterUrl = entry.thumbnailUrl,
-                    subtitle = history?.episodeName ?: entry.sourceName,
-                    badge = if (entry.isFavorite) "★" else null,
-                    progressFraction = history?.progressFraction?.takeIf { it > 0f },
-                    variant = OtakuPosterVariant.STANDARD,
-                    onClick = { onClickItem(entry) },
-                    modifier = Modifier.width(LibraryCarouselPosterWidth)
+    OtakuAdaptiveModal(
+        title = "My Collections",
+        subtitle = "${collections.size} collection${if (collections.size == 1) "" else "s"}",
+        onDismiss = onDismiss,
+        footer = {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space12),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OtakuTextButton(
+                    onClick = onDismiss,
+                    label = "Close",
+                    color = OtakuColors.TextSecondary
                 )
+                OtakuTextButton(
+                    onClick = onNewCollection,
+                    label = "+ New Collection",
+                    color = OtakuColors.TextPrimary
+                )
+            }
+        }
+    ) {
+        if (collections.isEmpty()) {
+            OtakuEmptyState(
+                title = "No collections yet",
+                description = "Create a collection to organize your favorite anime.",
+                modifier = Modifier.padding(
+                    horizontal = OtakuMetrics.ScreenHorizontal,
+                    vertical = OtakuMetrics.Space16
+                )
+            )
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(
+                    horizontal = OtakuMetrics.ScreenHorizontal,
+                    vertical = OtakuMetrics.Space8
+                ),
+                verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space8),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                items(collections, key = { "modal_col:${it.id}" }) { col ->
+                    Surface(
+                        color = OtakuColors.SurfaceElevated,
+                        shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                        border = BorderStroke(0.6.dp, OtakuColors.Border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onOpenCollection(col) }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            CollectionCoverArt(
+                                coverUrls = col.coverArtworkUrls,
+                                contentDescription = col.name,
+                                modifier = Modifier.size(48.dp)
+                            )
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = col.name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = OtakuColors.TextPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = buildString {
+                                        append("${col.count} anime")
+                                        if (col.description.isNotBlank()) {
+                                            append(" · ")
+                                            append(col.description)
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = OtakuColors.TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            Icon(
+                                imageVector = OtakuIcons.ChevronRight,
+                                contentDescription = "Open collection",
+                                tint = OtakuColors.TextMuted,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
 }
 
-/** Dedicated See All poster grid for a single Library category (no tab strip). */
+/** Dedicated See All poster grid for a single Library category (supports switching Watchlist filter inline). */
 @Composable
 fun LibraryCategoryScreen(
     category: LibraryCategory,
     state: OtakuAppState,
     onBack: () -> Unit,
+    onSelectCategory: (LibraryCategory) -> Unit = {},
     onOpenSaved: (SavedAnimeEntry) -> Unit,
     onOpenHistoryDetails: (WatchHistoryEntry) -> Unit,
     onClearHistory: () -> Unit
 ) {
+    val activeWatchlistFilter = category.toWatchlistFilter()
     val savedItems = remember(category, state.savedAnime) {
-        when (category) {
-            LibraryCategory.WATCHING -> state.savedAnime.filter { it.status == LibraryStatus.WATCHING }
-            LibraryCategory.PLAN_TO_WATCH -> state.savedAnime.filter { it.status == LibraryStatus.PLAN_TO_WATCH }
-            LibraryCategory.COMPLETED -> state.savedAnime.filter { it.status == LibraryStatus.COMPLETED }
-            LibraryCategory.ON_HOLD -> state.savedAnime.filter { it.status == LibraryStatus.ON_HOLD }
-            LibraryCategory.FAVORITES -> state.savedAnime.filter { it.isFavorite }
-            LibraryCategory.DROPPED -> state.savedAnime.filter { it.status == LibraryStatus.DROPPED }
-            LibraryCategory.HISTORY -> emptyList()
+        when {
+            activeWatchlistFilter != null -> LibraryFilterLogic.filterWatchlist(
+                savedAnime = state.savedAnime,
+                filter = activeWatchlistFilter
+            )
+            category == LibraryCategory.FAVORITES -> LibraryFilterLogic.filterFavorites(state.savedAnime)
+            else -> emptyList()
         }
     }
     val historyItems = if (category == LibraryCategory.HISTORY) state.watchHistory else emptyList()
@@ -465,24 +750,38 @@ fun LibraryCategoryScreen(
             .background(OtakuColors.Background)
     ) {
         OtakuPageHeader(
-            title = category.title,
+            title = if (activeWatchlistFilter != null) "Watchlist" else category.title,
             subtitle = "$count item${if (count == 1) "" else "s"}",
             onBack = onBack,
-            trailing = if (category == LibraryCategory.HISTORY && historyItems.isNotEmpty()) {
-                {
-                    OtakuTextButton(
-                        onClick = onClearHistory,
-                        label = "Clear",
-                        color = OtakuColors.TextSecondary
-                    )
+            trailing = when {
+                activeWatchlistFilter != null -> {
+                    {
+                        OtakuCompactDropdown(
+                            selectedLabel = activeWatchlistFilter.label,
+                            options = WatchlistFilter.entries,
+                            selectedOption = activeWatchlistFilter,
+                            optionLabel = { it.label },
+                            onSelect = { onSelectCategory(it.toLibraryCategory()) }
+                        )
+                    }
                 }
-            } else null
+                category == LibraryCategory.HISTORY && historyItems.isNotEmpty() -> {
+                    {
+                        OtakuTextButton(
+                            onClick = onClearHistory,
+                            label = "Clear",
+                            color = OtakuColors.TextSecondary
+                        )
+                    }
+                }
+                else -> null
+            }
         )
 
         if (count == 0) {
             OtakuEmptyState(
-                title = "No items in ${category.title}",
-                description = "Titles added to ${category.title} will appear here.",
+                title = "No items in ${activeWatchlistFilter?.label ?: category.title}",
+                description = "Titles added to ${activeWatchlistFilter?.label ?: category.title} will appear here.",
                 modifier = Modifier.padding(OtakuMetrics.ScreenHorizontal)
             )
         } else {
@@ -509,7 +808,7 @@ fun LibraryCategoryScreen(
                     }
                 } else {
                     items(savedItems, key = { it.id }) { entry ->
-                        val hist = if (category == LibraryCategory.WATCHING || category == LibraryCategory.ON_HOLD) {
+                        val hist = if (category == LibraryCategory.WATCHING || category == LibraryCategory.ON_HOLD || category == LibraryCategory.ALL_WATCHLIST) {
                             state.watchHistory.firstOrNull {
                                 it.animeId == entry.id ||
                                     (entry.anilistId != null && entry.anilistId > 0 && it.anilistId == entry.anilistId)
@@ -518,8 +817,7 @@ fun LibraryCategoryScreen(
                         OtakuPosterCard(
                             title = entry.title,
                             posterUrl = entry.thumbnailUrl,
-                            subtitle = hist?.episodeName ?: entry.sourceName,
-                            badge = if (entry.isFavorite) "★" else null,
+                            subtitle = hist?.episodeName ?: entry.status?.label ?: entry.sourceName,
                             progressFraction = hist?.progressFraction?.takeIf { it > 0f },
                             variant = OtakuPosterVariant.CATALOG_GRID,
                             onClick = { onOpenSaved(entry) }

@@ -28,10 +28,9 @@ Developed by **Jeizi Productions**.
 
 | Track | Version | Status |
 | --- | --- | --- |
-| **Latest Published Stable** | **v1.1.0** — *Personalization & Experience Update* | Published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) |
-| **Next Release** | **v1.2.0** — *Library & Playback Experience Update* | Prepared on `main`, not yet published |
+| **Latest Stable Release** | **v1.3.0** — *Smart Streaming, Personalization & Sharing Update* | [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) |
 
-> **Note:** **v1.2.0** is prepared on `main` and has **not** yet been tagged or published as a GitHub Release. Until it is published, the [latest release link](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) points to **v1.1.0**. Features documented below include the **v1.2.0** changes on `main`. See [CHANGELOG.md](CHANGELOG.md) for version notes.
+> **Note:** Official APKs and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases). See [CHANGELOG.md](CHANGELOG.md) for the complete version history.
 
 ---
 
@@ -48,21 +47,25 @@ Developed by **Jeizi Productions**.
 
 ## Features
 
-### Discovery & Catalog
-Yipyip Otaku preserves the existing AniList discovery architecture rather than replacing it:
+### Discovery, Search & Home Personalization
+Yipyip Otaku builds on AniList public GraphQL discovery:
 - **Home feeds:** Trending Now, Popular Anime, Top Rated, Seasonal Anime, Recently Aired, and See All lists.
-- **Search:** Live AniList suggestions with local search history.
-- **Genres:** Single and multi-genre browsing.
-- **Airing Calendar:** Upcoming episode release schedule for the next 7 days.
-- **Anime details:** Synopsis, metadata, scores, statuses, characters/cast, relations, and AniList recommendations.
+- **Pinned Anime:** Pin priority anime directly from Anime Details. Whenever at least one anime is pinned, **Pinned** appears as the very first section on Home (above Continue Watching) with long-press **Unpin from Home**.
+- **Continue Watching Management:** Long-press any Continue Watching card to remove it with Undo, keeping watch history and progress intact.
+- **Advanced Search & Shuffle:** Search with live suggestions, local history, release status, season, decade-based year picker, multi-select genres/tags, and **Shuffle / Surprise Me** (up to 12 random anime suggestions).
+- **Because You Watched Multi-Group Feed:** Browse paginated recommendation groups inspired by multiple watched titles, with Hide Group, Undo, and Restore.
+- **Genres & Airing Calendar:** Single/multi-genre browsing and upcoming 7-day airing schedule.
+- **Anime Details:** Three-button primary action row (`Watch / Continue Watching`, `Manage Library`, and direct monochrome `Favorites` Heart), **Share** button, **Pin/Unpin**, stronger top scrolling vignette, compact streaming **Source dropdown** beside `Episodes (N)`, synopsis, cast, relations, and recommendations.
 
 ### Home Customization
-- **Edit Home** button in the top-right header using a horizontal reorder-lines icon.
-- **Drag-and-drop section sorting** using dedicated drag handles with smooth animated placement inside a gesture-isolated editor sheet.
-- **Hide & restore sections:** swipe left or use the visibility control to hide optional sections into a `Hidden Sections` group without deleting their data, and restore them anytime.
+- **Edit Home** button in the top-right header with drag-and-drop section sorting, swipe/button hiding into `Hidden Sections`, and `Reset to Default` confirmation.
+- **Pinned priority:** `Pinned` stays fixed as the first Home section when populated without disturbing the saved ordering of other sections.
 - **Persistent ordering and visibility** backed by stable section IDs that automatically accommodate future sections.
-- **Reset to Default** button with a confirmation dialog that restores only the default Home arrangement.
-- Keeps the header, search bar, and underlying discovery/recommendation feeds intact, integrating personalized rails (`For You` and `Because You Watched`) alongside existing discovery sections.
+
+### Yipyip Share Cards
+*(Implemented — pending device verification)*
+- **Recommend This Anime:** From Anime Details, create shareable Story (`1080×1920`, 9:16) and Post (`1080×1350`, 4:5) recommendation cards with 3 templates (`Spotlight`, `Editorial`, `Minimal`), full-color poster artwork, optional recommendation text + presets, monochrome Yipyip branding, Gallery save, and Android Sharesheet.
+- **My Anime Shelf:** From Library or a Custom Collection, pick up to 6 anime from **Favorites**, **Watchlist**, or **Collections**, choose from 3 templates (`Top Picks`, `Otaku Shelf`, `Collection`), add a custom heading, and save or share locally.
 
 ### Library, Collections & Watch Progress
 - **Local watchlist** with statuses (`Watching`, `Plan to Watch`, `Completed`, `On Hold`, `Dropped`) and **Favorites**.
@@ -77,7 +80,7 @@ Yipyip Otaku preserves the existing AniList discovery architecture rather than r
 
 ### Data Dashboard
 Accessible via **Yipyip → Data**:
-- **Viewing statistics:** `Episodes Watched`, `Anime Completed`, `Currently Watching`, and `Total Watch Time`.
+- **Viewing statistics:** `Episodes Watched`, `Anime Completed`, `Currently Watching`, `Total Watch Time`, and **Watching Streak** (current streak, longest streak, and 7-day activity with a 5-minute playback threshold).
 - **Activity panels:** `Last Watched Episode`, `Recently Watched`, `Watching Activity`, and `Watchlist Overview`.
 - **Honest tracking:** watch time reflects only actual tracked playback ticks and never fabricates historic durations for older pre-v1.1.0 sessions.
 - **Permanent destinations:**
@@ -128,13 +131,15 @@ Accessible via **Yipyip → Data → Watchlist Reminders**:
 - **Reopenable:** launch the walkthrough anytime via **App Settings → Help & Guides → Show Onboarding** without erasing existing preferences or data.
 - **What's New sheet:** version-gated release highlights shown once after qualifying updates and accessible anytime from App Settings.
 
-### Navigation, Yipyip Hub & Settings
-- **Four floating bottom navigation tabs:** `Home`, `Search`, `Library`, `Yipyip`.
-- **Yipyip Hub** (`Your Otaku.`):
-  - 2×2 tile grid: `Extensions`, `Data`, `Update`, `About`
-  - Full-width card: `App Settings`
-- **Searchable App Settings:** live ranked search across labels, descriptions, sections, and nested keywords covering:
-  - Playback, Subtitles, Extensions, Library & Data, Recommendations, Watchlist Reminders, Updates, Help & Guides, Onboarding, What's New, About, and hidden Developer Options (unlocked by tapping the version pill 7 times in About).
+### Navigation, Yipyip Hub, Motion & Settings
+- **Minimal AMOLED Startup:** Pure black (`#000000`) background with the original centered Yipyip Y logo gliding smoothly into the Home header.
+- **Motion System v2:** Four floating bottom navigation tabs (`Home`, `Search`, `Library`, `Yipyip`) with a single sliding active pill, direction-aware fade-through transitions, and preserved tab state.
+- **Redesigned Yipyip Hub:** Compact `Yipyip Otaku` header, preserved `YOUR SPACE` hero, 2×2 bento grid (`Extensions`, `Data`, `About`, `Help & Guides`), grouped `App Settings` utility panel with quick shortcuts, and bottom `App Version / Check Updates` card.
+- **Bento App Settings & Live Search:** Inline playback speed, completion threshold, parallel downloads, and anime version controls, direct `Preferred Streaming Source` and `Subtitles` sheets, unified `Notifications & Reminders`, searchable subtitle language picker, and ranked Settings Search.
+- **Interactive Help Center:** Two-mode Player guide (`Gestures` / `Controls`), expanded 5-step Getting Started guide, and filterable accordion Troubleshooting.
+
+### Experimental Offline Downloads (Beta)
+> **Status: Experimental / Beta.** Initial episode downloading, queue controls (pause, resume, cancel, retry), storage location options, Wi-Fi-only preference, parallel downloads slider (1–4), and offline playback attempts are included for testing. Compatibility and reliability vary by streaming source and format—background downloading, adaptive HLS/DASH completion verification, and offline subtitle handling continue to receive improvements.
 
 ### Player, Orientation & Subtitles
 - **AndroidX Media3 (`ExoPlayer`)** supporting HLS, DASH, and progressive streams.
@@ -160,7 +165,7 @@ No verified application screenshots are currently included in this repository. P
 
 Official stable APKs are published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest).
 
-1. Open the [latest published stable release](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) (currently **v1.1.0**; check the Releases page for **v1.2.0** availability).
+1. Open the [GitHub Releases page](https://github.com/jczamora-git/Yipyip-Otaku/releases) to view the latest published release.
 2. Download the signed universal APK attached to that release (`Yipyip-Otaku-vX.Y.Z.apk`) and optionally verify it against `SHA256SUMS.txt`.
 3. Install the APK on your Android device when prompted.
 4. Check for future updates anytime via **Yipyip → Update** or **App Settings → UPDATE**.
