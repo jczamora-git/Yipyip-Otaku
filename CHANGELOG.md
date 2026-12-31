@@ -4,6 +4,35 @@ All notable changes to **Yipyip Otaku** (`com.jeiziproductions.yipyip.otaku`) ar
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html) (`vMAJOR.MINOR.PATCH`).
 
+## [1.4.0] - 2026-12-31
+
+**Discovery & Experience Update**
+
+### Added
+- **Discovery 2.1 Editorial Home Sections:** Independent **Genres** and **Calendar** Home sections replacing the old Explore shortcut cards, each with a compact Watchlist-style dropdown, `See All` navigation preserving the active selection, local preference persistence, and a 3-row horizontally swipeable carousel.
+- **Auto-Rotating Featured Carousels:** Shared `AutoRotatingFeaturedCarousel` (`HorizontalPager`) powering single-card **For You** and **This Season** sections with 2-second auto-advance, smooth `400ms` horizontal transitions, manual left/right swiping that resets the countdown, wraparound, and lifecycle/viewport visibility pausing.
+- **Library Watchlist Long-Press Management:** Long-press any anime card in **Library → Watchlist** or **Watchlist → See All** to open a monochrome context menu with **Change Status** (all existing `LibraryStatus` options with checkmark indicator and manual override persistence) and **Remove from Watchlist** with an **Undo** Snackbar that restores the original status and mode without affecting Favorites, Pinned Anime, Collections, Watch History, progress, or Downloads.
+- **App Version What's New / Changelog Sheet:** Tapping the **App Version** card in Yipyip Hub now opens a dedicated offline-readable monochrome **What's New** bottom sheet with a compact logo-left header, dynamic installed version, categorized release notes, `View Full Changelog` link, and fixed `Done` button. **Check Updates** remains an independent action.
+- **About Page 2.0:** Welcoming anime-lover hero introduction (`Hi, anime lovers!`), free/local-first philosophy, 2×2 monochrome feature showcase bento cards with subtle Canvas motifs, editorial collection card, and `Made with love by Jeizi Productions.` signature while preserving all technical details, 7-tap Developer Mode unlock, GPL-3.0, GitHub link, and third-party attributions.
+- **Shared Network Reliability Foundation:** Added `NetworkErrorClassifier` (12 error kinds distinguishing offline, timeout, connection loss, 403/404, 429 `Retry-After`, 5xx, and invalid JSON), bounded exponential-backoff `NetworkRetryPolicy` integrated into `AniListClient` (with stale cache fallback), lifecycle-safe `NetworkConnectivityMonitor` checking `NET_CAPABILITY_VALIDATED`, and progressive extended-buffering feedback (`Video is taking longer to load...`) in `OtakuPlayerScreen`.
+
+### Improved
+- **Compact Continue Watching Landscape Cards:** Resized to responsive `16:9` landscape cards (`190–215dp` wide) preferring banner artwork with safe `ContentScale.Crop` fallback, 2-line title cap, compact Resume button, thin progress bar, and preserved long-press removal + Undo.
+- **Authoritative `lastWatchedAtMs` Recency:** Introduced persisted `lastWatchedAtMs` on `WatchHistoryEntry` updated only after 5 seconds of genuine active playback (never on opening, pausing, seeking, or server changes), with canonical deduplication across providers, dismissal restoration only on qualified playback, and one-time backward-compatible legacy migration.
+- **Compact Three-Row Horizontal Lists:** Reduced **Recently Aired**, **Top Rated**, **Genres**, and **Calendar** thumbnails to crisp `56dp` `1:1` rounded squares (`60dp` min row height, `6dp` vertical gap, `248dp` column width) so more content and a wider next-column preview fit cleanly in the viewport.
+- **Discovery Section Ordering & Migration:** One-time versioned Home layout migration placing **Recently Aired** directly after **Continue Watching** and replacing legacy `explore` slots in-place with independent **Genres** and **Calendar** sections while preserving custom ordering and hidden states.
+- **Compact Below-Anchor Dropdowns:** Updated `Genres` and `Calendar` dropdowns to narrow (`148–188dp`), compact (`3` visible `48dp` rows) popups that prefer opening directly below their trigger pill, display subtle up/down scroll chevrons when more items exist, and reset stale scroll offsets so the selected option is always visible on open.
+
+### Fixed
+- **Fixed featured carousel auto-rotation stalling:** Keyed auto-rotation on manual user drag state (`interactionSource.collectIsDraggedAsState()`) instead of `pagerState.isScrollInProgress`, preventing programmatic `animateScrollToPage` transitions from cancelling themselves mid-flight.
+- **Fixed dropdown overflow & upward flipping:** Replaced oversized unconstrained menus with bounded `Popup` positioning and tight row padding while keeping Library **Watchlist** and Settings dropdowns unchanged.
+- **Fixed Kotlin compilation issues:** Fixed `OtakuErrorBanner` parameter names (`actionLabel` / `onAction`) in `HomeScreen.kt`, misplaced `onOpenChangelog` reference in `YipyipScreen.kt`'s `HubBentoCard`, missing `Spacer` import in `LibraryScreen.kt`, and nullable `ConnectivityManager?` receivers in `NetworkConnectivityMonitor.kt`.
+- **Updated Home section tests:** Aligned `Phase2InterfaceAndDataTest` and `PinnedAnimeLogicTest` with retired `EXPLORE` slot replaced by `GENRES` and `CALENDAR`.
+
+### Known Limitations
+- **Offline Downloads remain Experimental / Beta:** Compatibility and reliability continue to vary by streaming source and media format.
+- **AniSkip coverage varies:** Timestamp availability depends on crowdsourced AniSkip entries and provider video durations.
+
 ## [1.3.1] - 2026-12-30
 
 **Player Reliability & Experience Patch**

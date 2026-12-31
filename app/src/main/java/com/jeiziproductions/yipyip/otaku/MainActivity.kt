@@ -623,7 +623,10 @@ fun OtakuAppRoot(
             },
             onClearHistory = vm::clearWatchHistory,
             onRemoveHistoryEntry = vm::removeWatchHistoryEntry,
-            onRestoreHistoryEntry = vm::restoreWatchHistoryEntry
+            onRestoreHistoryEntry = vm::restoreWatchHistoryEntry,
+            onChangeWatchlistStatus = vm::changeWatchlistStatus,
+            onRemoveFromWatchlist = vm::removeFromWatchlist,
+            onRestoreWatchlistEntry = vm::restoreWatchlistEntry
         )
         return
     }
@@ -1227,7 +1230,14 @@ fun OtakuAppRoot(
                                 onOpenPinnedAnime = { entry ->
                                     vm.openAnime(entry.toAnimeSummary(), entry.sourceName)
                                 },
-                                onUnpinAnime = vm::unpinAnime
+                                onUnpinAnime = vm::unpinAnime,
+                                isHomeActive = state.selectedTab == OtakuTab.HOME &&
+                                    state.activeOverlay == null &&
+                                    !state.showStreamPicker &&
+                                    !showStartupSplash,
+                                onSelectHomeGenre = vm::selectHomeGenre,
+                                onRetryHomeGenre = { vm.loadHomeGenreFeed(state.homeSelectedGenre, forceRefresh = true) },
+                                onSelectHomeCalendarOption = vm::selectHomeCalendarOption
                             )
                     OtakuTab.SEARCH -> SearchScreen(
                         state = state,
@@ -1271,7 +1281,10 @@ fun OtakuAppRoot(
                             downloadActiveCount = libDlStats.activeCount,
                             downloadTotalBytes = libDlStats.totalDownloadedBytes,
                             onOpenDownloads = vm::openDownloads,
-                            onShareLibrary = { showLibraryShareSheet = true }
+                            onShareLibrary = { showLibraryShareSheet = true },
+                            onChangeWatchlistStatus = vm::changeWatchlistStatus,
+                            onRemoveFromWatchlist = vm::removeFromWatchlist,
+                            onRestoreWatchlistEntry = vm::restoreWatchlistEntry
                         )
                         if (showLibraryShareSheet) {
                             val favoriteItems = remember(state.savedAnime) {
@@ -1319,6 +1332,7 @@ fun OtakuAppRoot(
                         var showQuickSubtitleSheet by remember { mutableStateOf(false) }
                         var showQuickSubtitleLangPicker by remember { mutableStateOf(false) }
                         var showQuickRecsSheet by remember { mutableStateOf(false) }
+                        var showChangelogSheet by remember { mutableStateOf(false) }
 
                         YipyipScreen(
                             state = state,
@@ -1332,8 +1346,16 @@ fun OtakuAppRoot(
                             onOpenSourceQuickPicker = { showQuickSourcePicker = true },
                             onOpenSubtitleQuickSheet = { showQuickSubtitleSheet = true },
                             onOpenRecommendationsQuickSheet = { showQuickRecsSheet = true },
-                            onOpenWatchlistReminders = vm::openReminderSettings
+                            onOpenWatchlistReminders = vm::openReminderSettings,
+                            onOpenChangelog = { showChangelogSheet = true }
                         )
+
+                        if (showChangelogSheet) {
+                            com.jeiziproductions.yipyip.otaku.ui.screens.ChangelogBottomSheet(
+                                installedVersionName = BuildConfig.VERSION_NAME,
+                                onDismiss = { showChangelogSheet = false }
+                            )
+                        }
 
                         if (showQuickSourcePicker) {
                             com.jeiziproductions.yipyip.otaku.ui.screens.PreferredStreamingSourcePickerSheet(

@@ -80,12 +80,15 @@ import com.jeiziproductions.yipyip.otaku.ui.theme.OtakuMetrics
 private fun HomeSectionId.icon(): ImageVector = when (this) {
     HomeSectionId.PINNED -> OtakuIcons.Pin
     HomeSectionId.CONTINUE_WATCHING -> OtakuIcons.History
+    HomeSectionId.RECENTLY_AIRED -> OtakuIcons.Calendar
     HomeSectionId.FOR_YOU -> OtakuIcons.Sparkle
     HomeSectionId.BECAUSE_YOU_WATCHED -> OtakuIcons.Clapperboard
     HomeSectionId.TRENDING -> OtakuIcons.Flame
     HomeSectionId.SEASONAL -> OtakuIcons.Calendar
     HomeSectionId.TOP_RATED -> OtakuIcons.Star
-    HomeSectionId.EXPLORE -> OtakuIcons.Compass
+    HomeSectionId.GENRES -> OtakuIcons.Compass
+    HomeSectionId.CALENDAR -> OtakuIcons.Calendar
+    else -> OtakuIcons.Compass
 }
 
 /**

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -136,7 +137,10 @@ fun LibraryScreen(
     downloadActiveCount: Int = 0,
     downloadTotalBytes: Long = 0L,
     onOpenDownloads: () -> Unit = {},
-    onShareLibrary: () -> Unit = {}
+    onShareLibrary: () -> Unit = {},
+    onChangeWatchlistStatus: (SavedAnimeEntry, LibraryStatus) -> Unit = { _, _ -> },
+    onRemoveFromWatchlist: (SavedAnimeEntry) -> Unit = {},
+    onRestoreWatchlistEntry: (SavedAnimeEntry) -> Unit = {}
 ) {
     var localQuery by rememberSaveable { mutableStateOf("") }
     var selectedWatchlistFilterName by rememberSaveable { mutableStateOf(WatchlistFilter.DEFAULT.name) }
@@ -145,6 +149,10 @@ fun LibraryScreen(
     }
     var showCreateCollectionModal by remember { mutableStateOf(false) }
     var showAllCollectionsModal by remember { mutableStateOf(false) }
+    var openWatchlistMenuId by remember { mutableStateOf<String?>(null) }
+    var statusPickerTarget by remember { mutableStateOf<SavedAnimeEntry?>(null) }
+    val snackbarHostState = remember { SnackbarHostState() }
+    val snackbarScope = rememberCoroutineScope()
     val q = localQuery.trim()
 
     val collectionIndex = remember(state.customCollections) {
@@ -176,10 +184,13 @@ fun LibraryScreen(
     val hasNoSearchHits = q.isNotEmpty() &&
         watchlistItems.isEmpty() && collections.isEmpty() && favorites.isEmpty()
 
-    LazyColumn(
+    Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(OtakuColors.Background),
+            .background(OtakuColors.Background)
+    ) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = OtakuMetrics.Space32),
         verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space24)
     ) {
@@ -308,15 +319,44 @@ fun LibraryScreen(
                                             (entry.anilistId != null && entry.anilistId > 0 && it.anilistId == entry.anilistId)
                                     }
                                 } else null
-                                OtakuPosterCard(
-                                    title = entry.title,
-                                    posterUrl = entry.thumbnailUrl,
-                                    subtitle = history?.episodeName ?: entry.status?.label ?: entry.sourceName,
-                                    progressFraction = history?.progressFraction?.takeIf { it > 0f },
-                                    variant = OtakuPosterVariant.STANDARD,
-                                    onClick = { onOpenSaved(entry) },
-                                    modifier = Modifier.width(LibraryCarouselPosterWidth)
-                                )
+                                val menuExpanded = openWatchlistMenuId == entry.id
+                                Box {
+                                    OtakuPosterCard(
+                                        title = entry.title,
+                                        posterUrl = entry.thumbnailUrl,
+                                        subtitle = history?.episodeName ?: entry.status?.label ?: entry.sourceName,
+                                        progressFraction = history?.progressFraction?.takeIf { it > 0f },
+                                        variant = OtakuPosterVariant.STANDARD,
+                                        onClick = { onOpenSaved(entry) },
+                                        onLongClick = { openWatchlistMenuId = entry.id },
+                                        onLongClickLabel = "Manage Watchlist item",
+                                        modifier = Modifier.width(LibraryCarouselPosterWidth)
+                                    )
+                                    WatchlistCardContextMenu(
+                                        expanded = menuExpanded,
+                                        onDismiss = { openWatchlistMenuId = null },
+                                        onChangeStatus = {
+                                            openWatchlistMenuId = null
+                                            statusPickerTarget = entry
+                                        },
+                                        onRemove = {
+                                            openWatchlistMenuId = null
+                                            val snapshot = entry
+                                            onRemoveFromWatchlist(snapshot)
+                                            snackbarScope.launch {
+                                                snackbarHostState.currentSnackbarData?.dismiss()
+                                                val res = snackbarHostState.showSnackbar(
+                                                    message = "Removed from Watchlist",
+                                                    actionLabel = "Undo",
+                                                    duration = SnackbarDuration.Short
+                                                )
+                                                if (res == SnackbarResult.ActionPerformed) {
+                                                    onRestoreWatchlistEntry(snapshot)
+                                                }
+                                            }
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
@@ -437,6 +477,25 @@ fun LibraryScreen(
                 }
             }
         }
+    }
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space16)
+    )
+    }
+
+    statusPickerTarget?.let { target ->
+        WatchlistStatusPickerModal(
+            title = target.title,
+            currentStatus = target.status,
+            onSelect = { newStatus ->
+                onChangeWatchlistStatus(target, newStatus)
+                statusPickerTarget = null
+            },
+            onDismiss = { statusPickerTarget = null }
+        )
     }
 
     if (showCreateCollectionModal) {
@@ -739,7 +798,10 @@ fun LibraryCategoryScreen(
     onOpenHistoryDetails: (WatchHistoryEntry) -> Unit,
     onClearHistory: () -> Unit,
     onRemoveHistoryEntry: (WatchHistoryEntry) -> Unit = {},
-    onRestoreHistoryEntry: (WatchHistoryEntry) -> Unit = {}
+    onRestoreHistoryEntry: (WatchHistoryEntry) -> Unit = {},
+    onChangeWatchlistStatus: (SavedAnimeEntry, LibraryStatus) -> Unit = { _, _ -> },
+    onRemoveFromWatchlist: (SavedAnimeEntry) -> Unit = {},
+    onRestoreWatchlistEntry: (SavedAnimeEntry) -> Unit = {}
 ) {
     val activeWatchlistFilter = category.toWatchlistFilter()
     val savedItems = remember(category, state.savedAnime) {
@@ -755,6 +817,8 @@ fun LibraryCategoryScreen(
     val historyItems = if (category == LibraryCategory.HISTORY) state.watchHistory else emptyList()
     val count = if (category == LibraryCategory.HISTORY) historyItems.size else savedItems.size
     var openHistoryMenuKey by remember { mutableStateOf<String?>(null) }
+    var openWatchlistMenuId by remember { mutableStateOf<String?>(null) }
+    var statusPickerTarget by remember { mutableStateOf<SavedAnimeEntry?>(null) }
     var clearEpoch by remember { mutableIntStateOf(0) }
     val snackbarHostState = remember { SnackbarHostState() }
     val snackbarScope = rememberCoroutineScope()
@@ -885,14 +949,46 @@ fun LibraryCategoryScreen(
                                     (entry.anilistId != null && entry.anilistId > 0 && it.anilistId == entry.anilistId)
                             }
                         } else null
-                        OtakuPosterCard(
-                            title = entry.title,
-                            posterUrl = entry.thumbnailUrl,
-                            subtitle = hist?.episodeName ?: entry.status?.label ?: entry.sourceName,
-                            progressFraction = hist?.progressFraction?.takeIf { it > 0f },
-                            variant = OtakuPosterVariant.CATALOG_GRID,
-                            onClick = { onOpenSaved(entry) }
-                        )
+                        val isWatchlistGrid = activeWatchlistFilter != null
+                        val menuExpanded = isWatchlistGrid && openWatchlistMenuId == entry.id
+                        Box {
+                            OtakuPosterCard(
+                                title = entry.title,
+                                posterUrl = entry.thumbnailUrl,
+                                subtitle = hist?.episodeName ?: entry.status?.label ?: entry.sourceName,
+                                progressFraction = hist?.progressFraction?.takeIf { it > 0f },
+                                variant = OtakuPosterVariant.CATALOG_GRID,
+                                onClick = { onOpenSaved(entry) },
+                                onLongClick = if (isWatchlistGrid) { { openWatchlistMenuId = entry.id } } else null,
+                                onLongClickLabel = if (isWatchlistGrid) "Manage Watchlist item" else null
+                            )
+                            if (isWatchlistGrid) {
+                                WatchlistCardContextMenu(
+                                    expanded = menuExpanded,
+                                    onDismiss = { openWatchlistMenuId = null },
+                                    onChangeStatus = {
+                                        openWatchlistMenuId = null
+                                        statusPickerTarget = entry
+                                    },
+                                    onRemove = {
+                                        openWatchlistMenuId = null
+                                        val snapshot = entry
+                                        onRemoveFromWatchlist(snapshot)
+                                        snackbarScope.launch {
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                            val res = snackbarHostState.showSnackbar(
+                                                message = "Removed from Watchlist",
+                                                actionLabel = "Undo",
+                                                duration = SnackbarDuration.Short
+                                            )
+                                            if (res == SnackbarResult.ActionPerformed) {
+                                                onRestoreWatchlistEntry(snapshot)
+                                            }
+                                        }
+                                    }
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -904,5 +1000,135 @@ fun LibraryCategoryScreen(
             .align(Alignment.BottomCenter)
             .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space16)
     )
+    }
+
+    statusPickerTarget?.let { target ->
+        WatchlistStatusPickerModal(
+            title = target.title,
+            currentStatus = target.status,
+            onSelect = { newStatus ->
+                onChangeWatchlistStatus(target, newStatus)
+                statusPickerTarget = null
+            },
+            onDismiss = { statusPickerTarget = null }
+        )
+    }
+}
+
+@Composable
+private fun WatchlistCardContextMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onChangeStatus: () -> Unit,
+    onRemove: () -> Unit
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        containerColor = OtakuColors.SurfaceElevated,
+        shape = RoundedCornerShape(14.dp),
+        border = BorderStroke(0.7.dp, OtakuColors.Border)
+    ) {
+        DropdownMenuItem(
+            leadingIcon = {
+                Icon(
+                    imageVector = OtakuIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = OtakuColors.TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            },
+            text = {
+                Text(
+                    text = "Change Status",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OtakuColors.TextPrimary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            },
+            onClick = onChangeStatus
+        )
+        DropdownMenuItem(
+            leadingIcon = {
+                Icon(
+                    imageVector = OtakuIcons.Close,
+                    contentDescription = null,
+                    tint = OtakuColors.TextSecondary,
+                    modifier = Modifier.size(16.dp)
+                )
+            },
+            text = {
+                Text(
+                    text = "Remove from Watchlist",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OtakuColors.TextPrimary,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            },
+            onClick = onRemove
+        )
+    }
+}
+
+@Composable
+private fun WatchlistStatusPickerModal(
+    title: String,
+    currentStatus: LibraryStatus?,
+    onSelect: (LibraryStatus) -> Unit,
+    onDismiss: () -> Unit
+) {
+    OtakuAdaptiveModal(
+        title = "Change Watchlist Status",
+        subtitle = title,
+        onDismiss = onDismiss
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = OtakuMetrics.ScreenHorizontal, vertical = OtakuMetrics.Space8),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            LibraryStatus.entries.forEach { status ->
+                val selected = status == currentStatus
+                Surface(
+                    color = if (selected) OtakuColors.SurfaceHighlight else OtakuColors.SurfaceElevated,
+                    shape = RoundedCornerShape(OtakuMetrics.CardRadius),
+                    border = BorderStroke(
+                        if (selected) 1.dp else 0.6.dp,
+                        if (selected) OtakuColors.BorderStrong else OtakuColors.Border
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(OtakuMetrics.CardRadius))
+                        .clickable { onSelect(status) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = status.label,
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = OtakuColors.TextPrimary
+                        )
+                        if (selected) {
+                            Icon(
+                                imageVector = OtakuIcons.Check,
+                                contentDescription = "Selected",
+                                tint = OtakuColors.TextPrimary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(OtakuMetrics.Space8))
+        }
     }
 }

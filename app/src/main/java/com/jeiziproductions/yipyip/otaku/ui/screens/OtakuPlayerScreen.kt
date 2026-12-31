@@ -170,7 +170,7 @@ private const val DOUBLE_TAP_WINDOW_MS = 270L
 fun OtakuPlayerScreen(
     state: OtakuAppState,
     okHttpClient: OkHttpClient,
-    onSaveProgress: (positionMs: Long, durationMs: Long, watchTimeDeltaMs: Long) -> Unit,
+    onSaveProgress: (positionMs: Long, durationMs: Long, watchTimeDeltaMs: Long, lastWatchedQualified: Boolean) -> Unit,
     onSwitchStream: (stream: StreamCandidate, currentPositionMs: Long) -> Unit,
     onSaveQualityPref: (StreamCandidate) -> Unit,
     onSaveSubtitlePref: (language: String?, enabled: Boolean) -> Unit,
@@ -470,6 +470,7 @@ fun OtakuPlayerScreen(
     var isLocked by remember { mutableStateOf(false) }
     var isPlaying by remember { mutableStateOf(true) }
     var isBuffering by remember { mutableStateOf(true) }
+    var showExtendedBufferingHint by remember { mutableStateOf(false) }
     var playerError by remember(stream.url) { mutableStateOf<FriendlyPlaybackError?>(null) }
     var currentPositionMs by remember { mutableLongStateOf(state.resumePositionMs) }
     var bufferedPositionMs by remember { mutableLongStateOf(0L) }
@@ -763,11 +764,13 @@ fun OtakuPlayerScreen(
 
     val lastWatchTickRef = remember(exoPlayer) { longArrayOf(0L) }
     val accumulatedWatchRef = remember(exoPlayer) { longArrayOf(0L) }
-    fun flushProgress(positionMs: Long, durationMs: Long) {
+    val sessionWatchAccumulatedRef = remember(exoPlayer) { longArrayOf(0L) }
+    val sessionLastWatchedReportedRef = remember(exoPlayer) { booleanArrayOf(false) }
+    fun flushProgress(positionMs: Long, durationMs: Long, lastWatchedQualified: Boolean = false) {
         val delta = accumulatedWatchRef[0]
         accumulatedWatchRef[0] = 0L
         lastWatchTickRef[0] = 0L
-        onSaveProgress(positionMs, durationMs, delta)
+        onSaveProgress(positionMs, durationMs, delta, lastWatchedQualified)
     }
 
     DisposableEffect(exoPlayer, lifecycleOwner) {
@@ -924,7 +927,18 @@ fun OtakuPlayerScreen(
                     isSeeking = false
                 )
                 accumulatedWatchRef[0] += delta
+                sessionWatchAccumulatedRef[0] += delta
                 lastWatchTickRef[0] = nowMs
+                if (!sessionLastWatchedReportedRef[0] &&
+                    sessionWatchAccumulatedRef[0] >= com.jeiziproductions.yipyip.otaku.core.library.ContinueWatchingLogic.LAST_WATCHED_ACTIVITY_THRESHOLD_MS
+                ) {
+                    sessionLastWatchedReportedRef[0] = true
+                    flushProgress(
+                        exoPlayer.currentPosition,
+                        exoPlayer.duration.coerceAtLeast(0L),
+                        lastWatchedQualified = true
+                    )
+                }
             } else {
                 lastWatchTickRef[0] = 0L
             }
@@ -1180,13 +1194,45 @@ fun OtakuPlayerScreen(
             )
         }
 
-        // Buffering spinner
+        // Buffering spinner with progressive slow-connection hint after 4 seconds
+        LaunchedEffect(isBuffering, playerError) {
+            if (isBuffering && playerError == null) {
+                delay(4_000L)
+                showExtendedBufferingHint = true
+            } else {
+                showExtendedBufferingHint = false
+            }
+        }
         if (isBuffering && playerError == null && activeGesture == OtakuGestureMode.IDLE) {
-            CircularProgressIndicator(
-                color = OtakuColors.Accent,
-                modifier = Modifier.align(Alignment.Center).size(42.dp),
-                strokeWidth = 3.dp
-            )
+            Column(
+                modifier = Modifier.align(Alignment.Center),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                CircularProgressIndicator(
+                    color = OtakuColors.Accent,
+                    modifier = Modifier.size(42.dp),
+                    strokeWidth = 3.dp
+                )
+                AnimatedVisibility(
+                    visible = showExtendedBufferingHint,
+                    enter = fadeIn(),
+                    exit = fadeOut()
+                ) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.68f),
+                        shape = RoundedCornerShape(999.dp),
+                        border = BorderStroke(0.6.dp, Color.White.copy(alpha = 0.16f))
+                    ) {
+                        Text(
+                            text = "Video is taking longer to load...",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = OtakuColors.TextSecondary,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // Gesture Overlays (original Yipyip visual feedback)

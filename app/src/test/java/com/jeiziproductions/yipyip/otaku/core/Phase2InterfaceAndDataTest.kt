@@ -31,7 +31,9 @@ class Phase2InterfaceAndDataTest {
     fun `persisted home order round trips and ignores invalid or duplicate ids`() {
         val custom = listOf(
             HomeSectionId.PINNED,
-            HomeSectionId.EXPLORE,
+            HomeSectionId.RECENTLY_AIRED,
+            HomeSectionId.GENRES,
+            HomeSectionId.CALENDAR,
             HomeSectionId.TOP_RATED,
             HomeSectionId.BECAUSE_YOU_WATCHED,
             HomeSectionId.TRENDING,
@@ -42,10 +44,10 @@ class Phase2InterfaceAndDataTest {
         val raw = HomeSectionOrdering.serialize(custom)
         assertEquals(custom, HomeSectionOrdering.deserialize(raw))
 
-        // Legacy v1.1/v1.2 saved order (before Pinned, For You, and Because You Watched were added)
+        // Legacy v1.1/v1.2 saved order (before Pinned, For You, Because You Watched, and Calendar)
         // must preserve its saved positions and safely append newly introduced sections.
         val legacyCustom = listOf(
-            HomeSectionId.EXPLORE,
+            HomeSectionId.GENRES,
             HomeSectionId.TOP_RATED,
             HomeSectionId.TRENDING,
             HomeSectionId.SEASONAL,
@@ -54,8 +56,10 @@ class Phase2InterfaceAndDataTest {
         val legacyRaw = HomeSectionOrdering.serialize(legacyCustom)
         val expectedUpgraded = legacyCustom + listOf(
             HomeSectionId.PINNED,
+            HomeSectionId.RECENTLY_AIRED,
             HomeSectionId.FOR_YOU,
-            HomeSectionId.BECAUSE_YOU_WATCHED
+            HomeSectionId.BECAUSE_YOU_WATCHED,
+            HomeSectionId.CALENDAR
         )
         assertEquals(expectedUpgraded, HomeSectionOrdering.deserialize(legacyRaw))
 
@@ -79,11 +83,12 @@ class Phase2InterfaceAndDataTest {
     fun `home ordering accommodates newly introduced default sections automatically`() {
         val oldSaved = listOf(
             HomeSectionId.TRENDING.stableId,
-            HomeSectionId.EXPLORE.stableId
+            HomeSectionId.GENRES.stableId
         )
         val normalized = HomeSectionOrdering.normalize(oldSaved)
         assertEquals(HomeSectionId.TRENDING, normalized[0])
-        assertEquals(HomeSectionId.EXPLORE, normalized[1])
+        assertEquals(HomeSectionId.GENRES, normalized[1])
+        assertTrue(normalized.contains(HomeSectionId.CALENDAR))
         assertTrue(normalized.contains(HomeSectionId.CONTINUE_WATCHING))
         assertTrue(normalized.contains(HomeSectionId.SEASONAL))
         assertTrue(normalized.contains(HomeSectionId.TOP_RATED))
@@ -187,21 +192,21 @@ class Phase2InterfaceAndDataTest {
         assertEquals(emptySet<HomeSectionId>(), HomeSectionOrdering.deserializeHidden(null))
         assertEquals(emptySet<HomeSectionId>(), HomeSectionOrdering.deserializeHidden(""))
 
-        val hidden = setOf(HomeSectionId.EXPLORE, HomeSectionId.FOR_YOU)
+        val hidden = setOf(HomeSectionId.GENRES, HomeSectionId.FOR_YOU)
         val raw = HomeSectionOrdering.serializeHidden(hidden)
         assertEquals(hidden, HomeSectionOrdering.deserializeHidden(raw))
 
         val noisy = HomeSectionOrdering.normalizeHidden(
-            listOf("explore", "invalid_id", "explore", "  ", "seasonal")
+            listOf("genres", "invalid_id", "genres", "  ", "seasonal")
         )
-        assertEquals(setOf(HomeSectionId.EXPLORE, HomeSectionId.SEASONAL), noisy)
+        assertEquals(setOf(HomeSectionId.GENRES, HomeSectionId.SEASONAL), noisy)
     }
 
     @Test
     fun `hiding and restoring sections preserves at least one visible section`() {
         var hidden = emptySet<HomeSectionId>()
-        hidden = HomeSectionOrdering.hideSection(hidden, HomeSectionId.EXPLORE)
-        assertTrue(HomeSectionId.EXPLORE in hidden)
+        hidden = HomeSectionOrdering.hideSection(hidden, HomeSectionId.GENRES)
+        assertTrue(HomeSectionId.GENRES in hidden)
         assertFalse(HomeSectionOrdering.isDefaultLayout(HomeSectionId.DEFAULT_ORDER, hidden))
 
         // Attempting to hide every section leaves one visible.

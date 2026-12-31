@@ -177,6 +177,13 @@ data class OtakuAppState(
     val airingSchedule: List<AniListAiringEntry> = emptyList(),
     val isLoadingAiring: Boolean = false,
     val airingError: String? = null,
+    val recentlyAiredSchedule: List<AniListAiringEntry> = emptyList(),
+    val isLoadingRecentlyAired: Boolean = false,
+    val recentlyAiredError: String? = null,
+    val homeSelectedGenre: String = ANILIST_GENRES.first(),
+    val homeGenreFeed: AniListFeedState = AniListFeedState(),
+    val homeCalendarOptionKey: String = com.jeiziproductions.yipyip.otaku.core.home.Discovery2Logic.CALENDAR_TODAY_KEY,
+    val initialCalendarDayKey: String? = null,
     val isRefreshingDiscovery: Boolean = false,
     val lastDiscoveryUpdatedMs: Long = 0L,
 
@@ -338,6 +345,8 @@ class OtakuViewModel(
     private var correctMatchJob: Job? = null
     private var autoMatchJob: Job? = null
     private var genreJob: Job? = null
+    private var homeGenreJob: Job? = null
+    private val homeGenreCache = LinkedHashMap<String, AniListFeedState>()
     private var catalogJob: Job? = null
     private var filterMetaJob: Job? = null
     private var shuffleJob: Job? = null
@@ -595,6 +604,15 @@ class OtakuViewModel(
     )
 
     init {
+        val savedHomeGenre = libraryStore.homeSelectedGenre.value.takeIf { it in ANILIST_GENRES }
+            ?: ANILIST_GENRES.first()
+        val savedCalendarOption = libraryStore.homeCalendarOptionKey.value
+        localState.update {
+            it.copy(
+                homeSelectedGenre = savedHomeGenre,
+                homeCalendarOptionKey = savedCalendarOption
+            )
+        }
         viewModelScope.launch {
             cloudStreamManager.ensureDefaultRepositoryInitialized()
         }
@@ -625,6 +643,8 @@ class OtakuViewModel(
             localState.update { it.copy(recentlyAiredFeed = feed) }
         }
         loadAiringCalendar(forceRefresh = forceRefresh)
+        loadRecentlyAired(forceRefresh = forceRefresh)
+        loadHomeGenreFeed(localState.value.homeSelectedGenre, forceRefresh = forceRefresh)
         if (forceRefresh) {
             viewModelScope.launch {
                 delay(600L)
@@ -853,9 +873,72 @@ class OtakuViewModel(
         }
     }
 
-    fun openAiringCalendar() {
+    fun selectHomeGenre(genre: String) {
+        val clean = genre.trim().takeIf { it.isNotBlank() && it in ANILIST_GENRES } ?: return
+        libraryStore.saveHomeSelectedGenre(clean)
+        localState.update { it.copy(homeSelectedGenre = clean) }
+        loadHomeGenreFeed(clean, forceRefresh = false)
+    }
+
+    fun loadHomeGenreFeed(genre: String = localState.value.homeSelectedGenre, forceRefresh: Boolean = false) {
+        val clean = genre.trim().takeIf { it.isNotBlank() } ?: ANILIST_GENRES.first()
+        if (!forceRefresh) {
+            homeGenreCache[clean]?.takeIf { it.items.isNotEmpty() }?.let { cached ->
+                localState.update { it.copy(homeSelectedGenre = clean, homeGenreFeed = cached) }
+                return
+            }
+        }
+        homeGenreJob?.cancel()
         localState.update {
             it.copy(
+                homeSelectedGenre = clean,
+                homeGenreFeed = AniListFeedState(isLoading = true)
+            )
+        }
+        homeGenreJob = viewModelScope.launch {
+            when (
+                val res = aniListClient.fetchFeed(
+                    category = AniListCatalogCategory.GENRE,
+                    page = 1,
+                    perPage = 18,
+                    genres = listOf(clean),
+                    forceRefresh = forceRefresh
+                )
+            ) {
+                is AniListResult.Success -> {
+                    val feed = AniListFeedState(
+                        items = res.data.items,
+                        isLoading = false,
+                        error = null,
+                        page = res.data.currentPage,
+                        hasNextPage = res.data.hasNextPage
+                    )
+                    homeGenreCache[clean] = feed
+                    if (localState.value.homeSelectedGenre == clean) {
+                        localState.update { it.copy(homeGenreFeed = feed) }
+                    }
+                }
+                is AniListResult.Failure -> {
+                    if (localState.value.homeSelectedGenre == clean) {
+                        localState.update {
+                            it.copy(homeGenreFeed = AniListFeedState(isLoading = false, error = res.message))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun selectHomeCalendarOption(key: String) {
+        val clean = key.trim().ifBlank { return }
+        libraryStore.saveHomeCalendarOptionKey(clean)
+        localState.update { it.copy(homeCalendarOptionKey = clean) }
+    }
+
+    fun openAiringCalendar(initialOptionKey: String? = null) {
+        localState.update {
+            it.copy(
+                initialCalendarDayKey = initialOptionKey,
                 overlayStack = it.overlayStack.filterNot { o -> o == OtakuOverlay.AiringCalendarRoute } + OtakuOverlay.AiringCalendarRoute
             )
         }
@@ -865,15 +948,21 @@ class OtakuViewModel(
     }
 
     fun loadAiringCalendar(forceRefresh: Boolean = false) {
-        val nowSec = System.currentTimeMillis() / 1000L
-        val endSec = nowSec + (7L * 24L * 3600L)
+        val cal = java.util.Calendar.getInstance().apply {
+            set(java.util.Calendar.HOUR_OF_DAY, 0)
+            set(java.util.Calendar.MINUTE, 0)
+            set(java.util.Calendar.SECOND, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }
+        val startSec = cal.timeInMillis / 1000L
+        val endSec = startSec + (7L * 24L * 3600L)
         if (localState.value.airingSchedule.isEmpty()) {
             localState.update { it.copy(isLoadingAiring = true, airingError = null) }
         }
         viewModelScope.launch {
             when (
                 val res = aniListClient.fetchAiringSchedule(
-                    startUnixSeconds = nowSec,
+                    startUnixSeconds = startSec,
                     endUnixSeconds = endSec,
                     page = 1,
                     perPage = 50,
@@ -892,6 +981,46 @@ class OtakuViewModel(
                     it.copy(
                         isLoadingAiring = false,
                         airingError = res.message
+                    )
+                }
+            }
+        }
+    }
+
+    fun loadRecentlyAired(forceRefresh: Boolean = false) {
+        val nowSec = System.currentTimeMillis() / 1000L
+        val startSec = nowSec - (com.jeiziproductions.yipyip.otaku.core.home.Discovery2Logic.RECENTLY_AIRED_WINDOW_HOURS * 3600L)
+        if (localState.value.recentlyAiredSchedule.isEmpty()) {
+            localState.update { it.copy(isLoadingRecentlyAired = true, recentlyAiredError = null) }
+        }
+        viewModelScope.launch {
+            when (
+                val res = aniListClient.fetchAiringSchedule(
+                    startUnixSeconds = startSec,
+                    endUnixSeconds = nowSec,
+                    page = 1,
+                    perPage = 50,
+                    sortDesc = true,
+                    forceRefresh = forceRefresh
+                )
+            ) {
+                is AniListResult.Success -> {
+                    val filtered = com.jeiziproductions.yipyip.otaku.core.home.Discovery2Logic.filterAndSortRecentlyAired(
+                        entries = res.data.items,
+                        nowUnixSeconds = nowSec
+                    )
+                    localState.update {
+                        it.copy(
+                            recentlyAiredSchedule = filtered,
+                            isLoadingRecentlyAired = false,
+                            recentlyAiredError = null
+                        )
+                    }
+                }
+                is AniListResult.Failure -> localState.update {
+                    it.copy(
+                        isLoadingRecentlyAired = false,
+                        recentlyAiredError = res.message
                     )
                 }
             }
@@ -2637,6 +2766,23 @@ class OtakuViewModel(
         libraryStore.clearLibraryStatus(anime.id, anilistId)
     }
 
+    fun changeWatchlistStatus(entry: SavedAnimeEntry, status: LibraryStatus) {
+        libraryStore.setLibraryStatus(
+            anime = entry.toAnimeSummary(),
+            sourceName = entry.sourceName,
+            status = status,
+            anilistId = entry.anilistId
+        )
+    }
+
+    fun removeFromWatchlist(entry: SavedAnimeEntry) {
+        libraryStore.clearLibraryStatus(entry.id, entry.anilistId)
+    }
+
+    fun restoreWatchlistEntry(entry: SavedAnimeEntry) {
+        libraryStore.restoreWatchlistEntry(entry)
+    }
+
     fun toggleFavoriteCurrentAnime() {
         val anime = localState.value.currentAnime ?: return
         val sourceName = localState.value.currentSourceName.ifBlank { anime.sourceId }
@@ -3175,7 +3321,12 @@ class OtakuViewModel(
         }
     }
 
-    fun savePlaybackProgress(positionMs: Long, durationMs: Long, watchTimeDeltaMs: Long = 0L) {
+    fun savePlaybackProgress(
+        positionMs: Long,
+        durationMs: Long,
+        watchTimeDeltaMs: Long = 0L,
+        lastWatchedQualified: Boolean = false
+    ) {
         val state = localState.value
         val anime = state.currentAnime ?: return
         val episode = state.activeEpisode ?: return
@@ -3191,7 +3342,8 @@ class OtakuViewModel(
             positionMs = positionMs,
             durationMs = durationMs,
             anilistId = anilistId,
-            watchTimeDeltaMs = watchTimeDeltaMs
+            watchTimeDeltaMs = watchTimeDeltaMs,
+            lastWatchedQualified = lastWatchedQualified
         )
         val media = state.currentAniListMedia
         libraryStore.recalculateAutoStatus(

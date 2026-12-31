@@ -2,6 +2,8 @@ package com.jeiziproductions.yipyip.otaku.core.anilist
 
 import com.jeiziproductions.yipyip.otaku.core.model.AnimeActor
 import com.jeiziproductions.yipyip.otaku.core.model.AnimeNextAiring
+import com.jeiziproductions.yipyip.otaku.core.network.NetworkErrorClassifier
+import com.jeiziproductions.yipyip.otaku.core.network.NetworkRetryPolicy
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -666,47 +668,53 @@ class AniListClient(
                 .post(payload.toRequestBody(JSON_MEDIA_TYPE))
                 .build()
 
-            val result: AniListResult<JSONObject> = okHttpClient.newCall(request).execute().use { response ->
-                // Respect X-RateLimit-Remaining & X-RateLimit-Reset (AniList ~30 req/min limit)
-                val remaining = response.header("X-RateLimit-Remaining")?.toIntOrNull()
-                val resetSec = response.header("X-RateLimit-Reset")?.toLongOrNull()
-                if (remaining != null && remaining <= 1 && resetSec != null) {
-                    val resetMs = resetSec * 1000L
-                    nextAllowedRequestAtMs = maxOf(nextAllowedRequestAtMs, resetMs)
-                }
-
-                if (response.code == 429) {
-                    val retryAfterSec = response.header("Retry-After")?.toLongOrNull() ?: 10L
-                    nextAllowedRequestAtMs = maxOf(
-                        nextAllowedRequestAtMs,
-                        System.currentTimeMillis() + (retryAfterSec.coerceIn(1L, 90L) * 1000L)
-                    )
-                    // Serve stale cache if available rather than blanking the screen
-                    persistentCache?.getStale(cacheKey)?.let { stale ->
-                        runCatching { return@use AniListResult.Success(JSONObject(stale.body)) }
+            val result: AniListResult<JSONObject> = NetworkRetryPolicy.executeWithRetry(
+                maxRetries = 1
+            ) {
+                okHttpClient.newCall(request).execute().use { response ->
+                    // Respect X-RateLimit-Remaining & X-RateLimit-Reset (AniList ~30 req/min limit)
+                    val remaining = response.header("X-RateLimit-Remaining")?.toIntOrNull()
+                    val resetSec = response.header("X-RateLimit-Reset")?.toLongOrNull()
+                    if (remaining != null && remaining <= 1 && resetSec != null) {
+                        val resetMs = resetSec * 1000L
+                        nextAllowedRequestAtMs = maxOf(nextAllowedRequestAtMs, resetMs)
                     }
-                    return@use AniListResult.Failure(
-                        message = "AniList rate limit reached. Try again in ${retryAfterSec}s.",
-                        isRateLimited = true
-                    )
-                }
 
-                val body = response.body?.string().orEmpty()
-                if (!response.isSuccessful) {
-                    persistentCache?.getStale(cacheKey)?.let { stale ->
-                        runCatching { return@use AniListResult.Success(JSONObject(stale.body)) }
+                    if (response.code == 429) {
+                        val retryAfterSec = response.header("Retry-After")?.toLongOrNull() ?: 10L
+                        nextAllowedRequestAtMs = maxOf(
+                            nextAllowedRequestAtMs,
+                            System.currentTimeMillis() + (retryAfterSec.coerceIn(1L, 90L) * 1000L)
+                        )
+                        // Serve stale cache if available rather than blanking the screen
+                        persistentCache?.getStale(cacheKey)?.let { stale ->
+                            runCatching { return@use AniListResult.Success(JSONObject(stale.body)) }
+                        }
+                        val classified = NetworkErrorClassifier.classifyHttpStatus(429, response.header("Retry-After"))
+                        return@use AniListResult.Failure(
+                            message = "${classified.title}. ${classified.message}",
+                            isRateLimited = true
+                        )
                     }
-                    return@use AniListResult.Failure("AniList HTTP ${response.code}")
+
+                    val body = response.body?.string().orEmpty()
+                    if (!response.isSuccessful) {
+                        persistentCache?.getStale(cacheKey)?.let { stale ->
+                            runCatching { return@use AniListResult.Success(JSONObject(stale.body)) }
+                        }
+                        val classified = NetworkErrorClassifier.classifyHttpStatus(response.code, response.header("Retry-After"))
+                        return@use AniListResult.Failure("${classified.title}. ${classified.message}")
+                    }
+                    val json = JSONObject(body)
+                    if (json.has("errors") && !json.isNull("errors") && json.optJSONObject("data") == null) {
+                        val firstErr = json.optJSONArray("errors")?.optJSONObject(0)?.optString("message")
+                            ?: "Couldn't load right now. Please try again."
+                        return@use AniListResult.Failure(firstErr)
+                    }
+                    persistentCache?.put(cacheKey, queryType, variables.toString(), body)
+                    lastFetchedAtMs = System.currentTimeMillis()
+                    AniListResult.Success(json)
                 }
-                val json = JSONObject(body)
-                if (json.has("errors") && !json.isNull("errors") && json.optJSONObject("data") == null) {
-                    val firstErr = json.optJSONArray("errors")?.optJSONObject(0)?.optString("message")
-                        ?: "AniList GraphQL error"
-                    return@use AniListResult.Failure(firstErr)
-                }
-                persistentCache?.put(cacheKey, queryType, variables.toString(), body)
-                lastFetchedAtMs = System.currentTimeMillis()
-                AniListResult.Success(json)
             }
             deferred.complete(result)
             result
@@ -714,10 +722,11 @@ class AniListClient(
             deferred.cancel(c)
             throw c
         } catch (t: Throwable) {
-            // Fall back to stale disk cache when offline
+            val classified = NetworkErrorClassifier.classifyThrowable(t)
+            // Fall back to stale disk cache when offline or temporarily unreachable
             val fallback = persistentCache?.getStale(cacheKey)?.let { stale ->
                 runCatching { AniListResult.Success(JSONObject(stale.body)) }.getOrNull()
-            } ?: AniListResult.Failure(t.message?.takeIf { it.isNotBlank() } ?: "Unable to reach AniList")
+            } ?: AniListResult.Failure("${classified.title}. ${classified.message}")
             deferred.complete(fallback)
             fallback
         } finally {

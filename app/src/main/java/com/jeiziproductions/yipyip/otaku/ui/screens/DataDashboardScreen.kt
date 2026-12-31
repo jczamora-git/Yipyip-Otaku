@@ -537,9 +537,10 @@ fun DataDashboardScreen(
                                                 Text(
                                                     text = buildString {
                                                         append(entry.episodeName)
-                                                        if (entry.updatedAtMs > 0L) {
+                                                        val ts = if (entry.lastWatchedAtMs > 0L) entry.lastWatchedAtMs else entry.updatedAtMs
+                                                        if (ts > 0L) {
                                                             append(" · ")
-                                                            append(dateFmt.format(Date(entry.updatedAtMs)))
+                                                            append(dateFmt.format(Date(ts)))
                                                         }
                                                     },
                                                     style = MaterialTheme.typography.labelSmall,

@@ -91,7 +91,8 @@ data class WatchHistoryEntry(
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val updatedAtMs: Long,
-    val anilistId: Int? = null
+    val anilistId: Int? = null,
+    val lastWatchedAtMs: Long = updatedAtMs
 ) {
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f) else 0f
@@ -223,12 +224,42 @@ data class AnimePlaybackPreferences(
  * watch history, playback progress, Watchlist entries, or viewing statistics.
  */
 object ContinueWatchingLogic {
+    /**
+     * Minimum accumulated genuine playing time (ms) required before a playback
+     * session updates an anime's authoritative [WatchHistoryEntry.lastWatchedAtMs].
+     * Does NOT affect episode completion thresholds or Watching Streak eligibility.
+     */
+    const val LAST_WATCHED_ACTIVITY_THRESHOLD_MS = 5_000L
+
     fun canonicalKey(entry: WatchHistoryEntry): String =
         EpisodeCompletionLogic.canonicalAnimeKey(
             anilistId = entry.anilistId,
             sourceId = entry.sourceId,
             animeId = entry.animeId
         )
+
+    /**
+     * Returns [nowMs] only when a playback session reached genuine playback qualification;
+     * otherwise preserves [previousLastWatchedAtMs] so opening the player, pausing,
+     * seeking, or changing servers never bumps Continue Watching recency.
+     */
+    fun resolveLastWatchedAtMs(
+        previousLastWatchedAtMs: Long,
+        sessionQualified: Boolean,
+        nowMs: Long
+    ): Long {
+        return if (sessionQualified && nowMs > 0L) nowMs else previousLastWatchedAtMs
+    }
+
+    /**
+     * Canonical deterministic comparator for Continue Watching recency:
+     * authoritative [WatchHistoryEntry.lastWatchedAtMs] descending, then [WatchHistoryEntry.updatedAtMs]
+     * descending, then canonical anime key ascending.
+     */
+    val recencyComparator: Comparator<WatchHistoryEntry> =
+        compareByDescending<WatchHistoryEntry> { it.lastWatchedAtMs }
+            .thenByDescending { it.updatedAtMs }
+            .thenBy { canonicalKey(it) }
 
     fun filter(
         history: List<WatchHistoryEntry>,
@@ -239,12 +270,9 @@ object ContinueWatchingLogic {
             .filter { entry ->
                 if (entry.isCompleted) return@filter false
                 val dismissedAt = dismissedAtMsByKey[canonicalKey(entry)] ?: return@filter true
-                entry.updatedAtMs > dismissedAt
+                entry.lastWatchedAtMs > dismissedAt
             }
-            .sortedWith(
-                compareByDescending<WatchHistoryEntry> { it.updatedAtMs }
-                    .thenBy { canonicalKey(it) }
-            )
+            .sortedWith(recencyComparator)
     }
 
     fun dismiss(
@@ -286,10 +314,7 @@ object ContinueWatchingLogic {
         resolveAniListId: (String) -> Int? = { null }
     ): List<WatchHistoryEntry> = EpisodeCompletionLogic
         .deduplicateWatchHistory(listOf(entry) + history, resolveAniListId)
-        .sortedWith(
-            compareByDescending<WatchHistoryEntry> { it.updatedAtMs }
-                .thenBy { canonicalKey(it) }
-        )
+        .sortedWith(ContinueWatchingLogic.recencyComparator)
 }
 
 /**
@@ -364,6 +389,12 @@ class OtakuLibraryStore(context: Context) {
     private val _pinnedAnime = MutableStateFlow(loadPinnedAnime())
     val pinnedAnime: StateFlow<List<PinnedAnimeEntry>> = _pinnedAnime.asStateFlow()
 
+    private val _homeSelectedGenre = MutableStateFlow(loadHomeSelectedGenre())
+    val homeSelectedGenre: StateFlow<String> = _homeSelectedGenre.asStateFlow()
+
+    private val _homeCalendarOptionKey = MutableStateFlow(loadHomeCalendarOptionKey())
+    val homeCalendarOptionKey: StateFlow<String> = _homeCalendarOptionKey.asStateFlow()
+
     private val _searchHistory = MutableStateFlow(loadSearchHistory())
     val searchHistory: StateFlow<List<String>> = _searchHistory.asStateFlow()
 
@@ -434,7 +465,10 @@ class OtakuLibraryStore(context: Context) {
     fun saveHomeSectionOrder(order: List<HomeSectionId>) {
         val normalized = HomeSectionOrdering.normalize(order.map { it.stableId })
         _homeSectionOrder.value = normalized
-        prefs.edit().putString(KEY_HOME_SECTION_ORDER, HomeSectionOrdering.serialize(normalized)).apply()
+        prefs.edit()
+            .putString(KEY_HOME_SECTION_ORDER, HomeSectionOrdering.serialize(normalized))
+            .putInt(KEY_HOME_ORDER_VERSION, CURRENT_HOME_ORDER_VERSION)
+            .apply()
     }
 
     fun saveHomeLayout(order: List<HomeSectionId>, hidden: Set<HomeSectionId>) {
@@ -445,6 +479,7 @@ class OtakuLibraryStore(context: Context) {
         prefs.edit()
             .putString(KEY_HOME_SECTION_ORDER, HomeSectionOrdering.serialize(normalizedOrder))
             .putString(KEY_HIDDEN_HOME_SECTIONS, HomeSectionOrdering.serializeHidden(normalizedHidden))
+            .putInt(KEY_HOME_ORDER_VERSION, CURRENT_HOME_ORDER_VERSION)
             .apply()
     }
 
@@ -454,17 +489,64 @@ class OtakuLibraryStore(context: Context) {
         prefs.edit()
             .remove(KEY_HOME_SECTION_ORDER)
             .remove(KEY_HIDDEN_HOME_SECTIONS)
+            .putInt(KEY_HOME_ORDER_VERSION, CURRENT_HOME_ORDER_VERSION)
             .apply()
     }
 
     private fun loadHomeSectionOrder(): List<HomeSectionId> {
         val raw = prefs.getString(KEY_HOME_SECTION_ORDER, null)
-        return HomeSectionOrdering.deserialize(raw)
+        if (raw.isNullOrBlank()) {
+            prefs.edit().putInt(KEY_HOME_ORDER_VERSION, CURRENT_HOME_ORDER_VERSION).apply()
+            return HomeSectionId.DEFAULT_ORDER
+        }
+        val savedVersion = prefs.getInt(KEY_HOME_ORDER_VERSION, 1)
+        val rawIds = raw.split(",")
+        if (savedVersion < CURRENT_HOME_ORDER_VERSION) {
+            val rawHiddenIds = prefs.getString(KEY_HIDDEN_HOME_SECTIONS, null)
+                ?.split(",")
+                ?.filter { it.isNotBlank() }
+                ?: emptyList()
+            val (migratedOrder, migratedHidden) = HomeSectionOrdering.migrateExploreToGenresAndCalendar(
+                savedIds = rawIds,
+                hiddenIds = rawHiddenIds,
+                includeRecentlyAiredAfterContinueWatching = savedVersion < 2
+            )
+            val editor = prefs.edit()
+                .putString(KEY_HOME_SECTION_ORDER, HomeSectionOrdering.serialize(migratedOrder))
+                .putInt(KEY_HOME_ORDER_VERSION, CURRENT_HOME_ORDER_VERSION)
+            if (rawHiddenIds.isNotEmpty() || migratedHidden.isNotEmpty()) {
+                editor.putString(KEY_HIDDEN_HOME_SECTIONS, HomeSectionOrdering.serializeHidden(migratedHidden))
+            }
+            editor.apply()
+            return migratedOrder
+        }
+        return HomeSectionOrdering.normalize(rawIds)
     }
 
     private fun loadHiddenHomeSections(): Set<HomeSectionId> {
         val raw = prefs.getString(KEY_HIDDEN_HOME_SECTIONS, null)
         return HomeSectionOrdering.deserializeHidden(raw)
+    }
+
+    fun saveHomeSelectedGenre(genre: String) {
+        val clean = genre.trim().ifBlank { return }
+        _homeSelectedGenre.value = clean
+        prefs.edit().putString(KEY_HOME_GENRE, clean).apply()
+    }
+
+    private fun loadHomeSelectedGenre(): String {
+        return prefs.getString(KEY_HOME_GENRE, null)?.trim()?.takeIf { it.isNotBlank() } ?: "Action"
+    }
+
+    fun saveHomeCalendarOptionKey(key: String) {
+        val clean = key.trim().ifBlank { return }
+        _homeCalendarOptionKey.value = clean
+        prefs.edit().putString(KEY_HOME_CALENDAR_OPTION, clean).apply()
+    }
+
+    private fun loadHomeCalendarOptionKey(): String {
+        return prefs.getString(KEY_HOME_CALENDAR_OPTION, null)?.trim()?.takeIf { it.isNotBlank() }
+            ?: com.jeiziproductions.yipyip.otaku.core.home.Discovery2Logic.CALENDAR_TODAY_KEY
     }
 
     fun getCachedAniListId(animeId: String): Int? = _anilistMappings.value[animeId]
@@ -538,6 +620,38 @@ class OtakuLibraryStore(context: Context) {
         } else if (anilistId != null && anilistId > 0) {
             addAutoOptOutKey("anilist:$anilistId")
         }
+    }
+
+    /**
+     * Restores a previously removed Watchlist entry for Undo, preserving its original
+     * status, statusMode (MANUAL/AUTO), addedAtMs, and current Favorite flag without duplicates.
+     */
+    fun restoreWatchlistEntry(snapshot: SavedAnimeEntry) {
+        val status = snapshot.status ?: return
+        val resolvedAniListId = snapshot.anilistId?.takeIf { it > 0 } ?: resolveCanonicalAniListId(snapshot.id)
+        val key = EpisodeCompletionLogic.canonicalAnimeKey(resolvedAniListId, snapshot.sourceId, snapshot.id)
+        removeAutoOptOutKey(key)
+        val current = _savedAnime.value
+        val existing = current.firstOrNull { entry ->
+            entry.id == snapshot.id ||
+                (resolvedAniListId != null && (entry.anilistId == resolvedAniListId || resolveCanonicalAniListId(entry.id) == resolvedAniListId))
+        }
+        val updated = if (existing != null) {
+            current.map {
+                if (it.id == existing.id) {
+                    existing.copy(
+                        status = status,
+                        statusMode = snapshot.statusMode,
+                        anilistId = resolvedAniListId ?: existing.anilistId
+                    )
+                } else it
+            }
+        } else {
+            listOf(snapshot.copy(anilistId = resolvedAniListId)) + current
+        }
+        val deduped = EpisodeCompletionLogic.deduplicateSavedAnime(updated, ::resolveCanonicalAniListId)
+        _savedAnime.value = deduped
+        persistSavedAnime(deduped)
     }
 
     /**
@@ -957,7 +1071,8 @@ class OtakuLibraryStore(context: Context) {
         positionMs: Long,
         durationMs: Long,
         anilistId: Int? = null,
-        watchTimeDeltaMs: Long = 0L
+        watchTimeDeltaMs: Long = 0L,
+        lastWatchedQualified: Boolean = false
     ) {
         val safePos = positionMs.coerceAtLeast(0L)
         val safeDur = durationMs.coerceAtLeast(0L)
@@ -965,6 +1080,22 @@ class OtakuLibraryStore(context: Context) {
         if (safePos == 0L && safeDur == 0L && safeDelta == 0L) return
         val now = System.currentTimeMillis()
         val resolvedHistoryAniListId = anilistId?.takeIf { it > 0 } ?: resolveCanonicalAniListId(anime.id)
+        val canonicalKey = EpisodeCompletionLogic.canonicalAnimeKey(
+            anilistId = resolvedHistoryAniListId,
+            sourceId = anime.sourceId,
+            animeId = anime.id
+        )
+        val previousLastWatchedAtMs = _watchHistory.value
+            .filter { entry ->
+                val aid = entry.anilistId?.takeIf { it > 0 } ?: resolveCanonicalAniListId(entry.animeId)
+                EpisodeCompletionLogic.canonicalAnimeKey(aid, entry.sourceId, entry.animeId) == canonicalKey
+            }
+            .maxOfOrNull { it.lastWatchedAtMs } ?: 0L
+        val resolvedLastWatchedAtMs = ContinueWatchingLogic.resolveLastWatchedAtMs(
+            previousLastWatchedAtMs = previousLastWatchedAtMs,
+            sessionQualified = lastWatchedQualified,
+            nowMs = now
+        )
         val entry = WatchHistoryEntry(
             animeId = anime.id,
             animeUrl = anime.url,
@@ -980,7 +1111,8 @@ class OtakuLibraryStore(context: Context) {
             positionMs = safePos,
             durationMs = safeDur,
             updatedAtMs = now,
-            anilistId = resolvedHistoryAniListId
+            anilistId = resolvedHistoryAniListId,
+            lastWatchedAtMs = resolvedLastWatchedAtMs
         )
         val updated = EpisodeCompletionLogic
             .deduplicateWatchHistory(listOf(entry) + _watchHistory.value, ::resolveCanonicalAniListId)
@@ -1044,18 +1176,13 @@ class OtakuLibraryStore(context: Context) {
             val nextDaily = DataDashboardLogic.mergeDailyWatchTime(_dailyWatchTime.value, dayKey, safeDelta)
             _dailyWatchTime.value = nextDaily
             persistDailyWatchTime(nextDaily)
+        }
 
-            // Real playback progress automatically restores a previously dismissed anime to Continue Watching
-            val canonicalKey = EpisodeCompletionLogic.canonicalAnimeKey(
-                anilistId = resolvedAniListId,
-                sourceId = anime.sourceId,
-                animeId = anime.id
-            )
-            if (canonicalKey in _dismissedContinueWatching.value) {
-                val restored = ContinueWatchingLogic.restore(_dismissedContinueWatching.value, canonicalKey)
-                _dismissedContinueWatching.value = restored
-                persistDismissedContinueWatching(restored)
-            }
+        // Only genuine qualified playback activity automatically restores a previously dismissed anime.
+        if (lastWatchedQualified && canonicalKey in _dismissedContinueWatching.value) {
+            val restored = ContinueWatchingLogic.restore(_dismissedContinueWatching.value, canonicalKey)
+            _dismissedContinueWatching.value = restored
+            persistDismissedContinueWatching(restored)
         }
     }
 
@@ -1272,7 +1399,7 @@ class OtakuLibraryStore(context: Context) {
                 title = saved?.title ?: hist?.animeTitle ?: "Untitled",
                 uniqueEpisodesWatched = uniqueWatched,
                 totalWatchTimeMs = watchTimeByAnime[animeKey] ?: 0L,
-                lastWatchedAtMs = maxOf(lastWatchedByAnime[animeKey] ?: 0L, hist?.updatedAtMs ?: 0L),
+                lastWatchedAtMs = maxOf(lastWatchedByAnime[animeKey] ?: 0L, hist?.lastWatchedAtMs ?: 0L),
                 lastWatchedEpisodeId = lastEpByAnime[animeKey] ?: hist?.episodeId,
                 addedAtMs = saved?.addedAtMs,
                 watchlistStatus = saved?.status,
@@ -1441,6 +1568,12 @@ class OtakuLibraryStore(context: Context) {
                     val episodeId = o.optString("episodeId")
                     val sourceId = o.optString("sourceId")
                     if (animeId.isBlank() || episodeId.isBlank() || sourceId.isBlank()) continue
+                    val legacyUpdatedAtMs = o.optLong("updatedAtMs", 0L)
+                    val persistedLastWatched = if (o.has("lastWatchedAtMs") && !o.isNull("lastWatchedAtMs")) {
+                        o.optLong("lastWatchedAtMs", 0L)
+                    } else {
+                        0L
+                    }
                     add(
                         WatchHistoryEntry(
                             animeId = animeId,
@@ -1458,16 +1591,21 @@ class OtakuLibraryStore(context: Context) {
                             dubStatus = o.optString("dubStatus").takeIf { it.isNotBlank() },
                             positionMs = o.optLong("positionMs", 0L),
                             durationMs = o.optLong("durationMs", 0L),
-                            updatedAtMs = o.optLong("updatedAtMs", 0L),
-                            anilistId = if (o.has("anilistId") && !o.isNull("anilistId")) o.optInt("anilistId").takeIf { it > 0 } else null
+                            updatedAtMs = legacyUpdatedAtMs,
+                            anilistId = if (o.has("anilistId") && !o.isNull("anilistId")) o.optInt("anilistId").takeIf { it > 0 } else null,
+                            lastWatchedAtMs = if (persistedLastWatched > 0L) persistedLastWatched else legacyUpdatedAtMs
                         )
                     )
                 }
-            }.sortedWith(
-                compareByDescending<WatchHistoryEntry> { it.updatedAtMs }
-                    .thenBy { ContinueWatchingLogic.canonicalKey(it) }
-            )
-        }.getOrDefault(emptyList())
+            }.sortedWith(ContinueWatchingLogic.recencyComparator)
+        }.getOrDefault(emptyList()).also { loaded ->
+            if (!prefs.getBoolean(KEY_LAST_WATCHED_MIGRATION_DONE, false)) {
+                if (loaded.isNotEmpty()) {
+                    persistWatchHistory(loaded)
+                }
+                prefs.edit().putBoolean(KEY_LAST_WATCHED_MIGRATION_DONE, true).apply()
+            }
+        }
     }
 
     private fun persistWatchHistory(list: List<WatchHistoryEntry>) {
@@ -1489,6 +1627,7 @@ class OtakuLibraryStore(context: Context) {
                     put("positionMs", e.positionMs)
                     put("durationMs", e.durationMs)
                     put("updatedAtMs", e.updatedAtMs)
+                    put("lastWatchedAtMs", e.lastWatchedAtMs)
                     e.anilistId?.takeIf { it > 0 }?.let { put("anilistId", it) }
                 }
             )
@@ -1977,6 +2116,7 @@ class OtakuLibraryStore(context: Context) {
         private const val PREFS_NAME = "yipyip_otaku_library_prefs"
         private const val KEY_SAVED = "saved_anime"
         private const val KEY_HISTORY = "watch_history"
+        private const val KEY_LAST_WATCHED_MIGRATION_DONE = "watch_history_last_watched_migrated_v1"
         private const val KEY_EPISODE_PROGRESS = "episode_progress"
         private const val KEY_DAILY_WATCH_TIME = "daily_watch_time_ms"
         private const val KEY_DISMISSED_CONTINUE_WATCHING = "dismissed_continue_watching_ms"
@@ -1989,6 +2129,10 @@ class OtakuLibraryStore(context: Context) {
         private const val KEY_ANILIST_LINKS = "anilist_provider_links"
         private const val KEY_SUB_OFFSETS = "subtitle_offsets"
         private const val KEY_HOME_SECTION_ORDER = "home_section_order"
+        private const val KEY_HOME_ORDER_VERSION = "home_order_version"
+        private const val CURRENT_HOME_ORDER_VERSION = 3
+        private const val KEY_HOME_GENRE = "home_selected_genre"
+        private const val KEY_HOME_CALENDAR_OPTION = "home_calendar_option"
         private const val KEY_HIDDEN_HOME_SECTIONS = "hidden_home_sections"
         private const val KEY_AUTO_OPT_OUT_KEYS = "auto_status_opt_out_keys"
         private const val MAX_HISTORY = 100

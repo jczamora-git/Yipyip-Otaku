@@ -81,7 +81,8 @@ fun YipyipScreen(
     onOpenSourceQuickPicker: () -> Unit = {},
     onOpenSubtitleQuickSheet: () -> Unit = {},
     onOpenRecommendationsQuickSheet: () -> Unit = {},
-    onOpenWatchlistReminders: () -> Unit = {}
+    onOpenWatchlistReminders: () -> Unit = {},
+    onOpenChangelog: () -> Unit = {}
 ) {
     val installedCount = remember(state.plugins) { state.plugins.count { it.isDownloaded } }
     val activeCount = remember(state.plugins, state.animeSources) {
@@ -399,7 +400,8 @@ fun YipyipScreen(
                 versionName = versionName,
                 decorativeWatermark = decorativeMajor,
                 hasUpdateAvailable = hasUpdateAvailable,
-                onClick = onOpenUpdates
+                onOpenChangelog = onOpenChangelog,
+                onCheckUpdates = onOpenUpdates
             )
         }
     }
@@ -410,7 +412,8 @@ private fun FeaturedVersionCard(
     versionName: String,
     decorativeWatermark: String,
     hasUpdateAvailable: Boolean,
-    onClick: () -> Unit
+    onOpenChangelog: () -> Unit,
+    onCheckUpdates: () -> Unit
 ) {
     val reducedMotion = rememberReducedMotionEnabled()
     val interactionSource = remember { MutableInteractionSource() }
@@ -435,7 +438,8 @@ private fun FeaturedVersionCard(
             .clickable(
                 interactionSource = interactionSource,
                 indication = androidx.compose.material3.ripple(),
-                onClick = onClick
+                onClickLabel = "View What's New changelog",
+                onClick = onOpenChangelog
             )
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
@@ -524,7 +528,13 @@ private fun FeaturedVersionCard(
                     Surface(
                         color = if (hasUpdateAvailable) OtakuColors.PrimaryButton else OtakuColors.SurfaceElevated,
                         shape = CircleShape,
-                        border = if (hasUpdateAvailable) null else BorderStroke(0.7.dp, OtakuColors.BorderStrong)
+                        border = if (hasUpdateAvailable) null else BorderStroke(0.7.dp, OtakuColors.BorderStrong),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(
+                                onClickLabel = if (hasUpdateAvailable) "Update Now" else "Check for app updates",
+                                onClick = onCheckUpdates
+                            )
                     ) {
                         Text(
                             text = if (hasUpdateAvailable) "Update Now" else "Check Updates",

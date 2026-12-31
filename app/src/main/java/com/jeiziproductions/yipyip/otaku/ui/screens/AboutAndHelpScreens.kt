@@ -10,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -18,6 +19,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +29,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -47,6 +51,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -57,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.jeiziproductions.yipyip.otaku.BuildConfig
 import com.jeiziproductions.yipyip.otaku.R
 import com.jeiziproductions.yipyip.otaku.core.settings.HelpCenterCatalog
@@ -165,6 +174,7 @@ private val OPEN_SOURCE_LICENSES = listOf(
 /**
  * Pure About Yipyip Otaku destination (kept separate from Help & Guides).
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AboutOtakuScreen(
     developerModeEnabled: Boolean,
@@ -198,84 +208,275 @@ fun AboutOtakuScreen(
             verticalArrangement = Arrangement.spacedBy(OtakuMetrics.Space20),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Centered Branding
-            item(key = "branding") {
+            // 1. Friendly Hero Introduction
+            item(key = "hero_intro") {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = OtakuMetrics.Space8),
+                        .padding(top = OtakuMetrics.Space8, bottom = OtakuMetrics.Space4),
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Image(
                         painter = painterResource(id = R.drawable.ic_yipyip_otaku),
                         contentDescription = "Yipyip Otaku logo",
-                        modifier = Modifier.size(68.dp)
+                        modifier = Modifier.size(72.dp)
                     )
                     Text(
-                        text = "Yipyip Otaku",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = OtakuColors.TextPrimary,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "Watch your way.",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = OtakuColors.TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = "An independent, local-first anime experience.",
-                        style = MaterialTheme.typography.bodySmall,
+                        text = "WELCOME TO YIPYIP OTAKU",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            fontSize = 11.sp,
+                            letterSpacing = 1.4.sp
+                        ),
                         color = OtakuColors.TextMuted,
                         textAlign = TextAlign.Center
                     )
-                    Spacer(Modifier.height(2.dp))
-                    Surface(
-                        color = OtakuColors.SurfaceElevated,
-                        shape = CircleShape,
-                        border = BorderStroke(0.7.dp, OtakuColors.BorderStrong),
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .semantics { contentDescription = "Version ${BuildConfig.VERSION_NAME}" }
-                            .clickable(role = Role.Button) {
-                                if (developerModeEnabled) {
-                                    Toast.makeText(
-                                        context,
-                                        "Developer mode is already enabled",
-                                        Toast.LENGTH_SHORT
-                                    ).show()
-                                } else {
-                                    val next = versionTaps + 1
-                                    if (next >= DEV_UNLOCK_TAPS) {
-                                        versionTaps = 0
-                                        onEnableDeveloperMode()
-                                        Toast.makeText(
-                                            context,
-                                            "Developer mode enabled",
-                                            Toast.LENGTH_SHORT
-                                        ).show()
-                                    } else {
-                                        versionTaps = next
-                                    }
-                                }
-                            }
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "v${BuildConfig.VERSION_NAME}",
+                            text = "Hi, anime lovers!",
+                            style = MaterialTheme.typography.headlineMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = OtakuColors.TextPrimary,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = "Your anime world. Your way.",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = OtakuColors.TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                    Text(
+                        text = "Yipyip Otaku is a free, local-first anime companion made for people who love discovering new stories, organizing their favorites, and watching anime their way.",
+                        style = MaterialTheme.typography.bodyMedium.copy(lineHeight = 21.sp),
+                        color = OtakuColors.TextSecondary,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp)
+                    )
+                    Text(
+                        text = "Build your own anime space, keep track of what you love, and pick up right where you left off.",
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                        color = OtakuColors.TextMuted,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp)
+                    )
+                    Surface(
+                        color = OtakuColors.Surface,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(0.6.dp, OtakuColors.Border.copy(alpha = 0.8f)),
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Text(
+                            text = "No mandatory account. No app subscription. Just your anime space.",
                             style = MaterialTheme.typography.labelMedium,
                             color = OtakuColors.TextPrimary,
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
                         )
                     }
                 }
             }
 
-            // App Info Card
+            // 2. Feature Showcase Bento Grid
+            item(key = "feature_showcase") {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "Everything you love, in one place.",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OtakuColors.TextPrimary
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AboutFeatureBentoCard(
+                            icon = OtakuIcons.Compass,
+                            title = "Discover Anime",
+                            description = "Explore trending titles, seasonal favorites, recently aired episodes, and new recommendations.",
+                            motif = AboutCardMotif.RINGS,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AboutFeatureBentoCard(
+                            icon = OtakuIcons.LibraryShelf,
+                            title = "Your Anime Library",
+                            description = "Keep your watchlist, favorites, pinned anime, and custom collections organized your way.",
+                            motif = AboutCardMotif.STACK,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        AboutFeatureBentoCard(
+                            icon = OtakuIcons.Play,
+                            title = "Watch Your Way",
+                            description = "Continue where you left off with your preferred streaming sources and playback settings.",
+                            motif = AboutCardMotif.ARCS,
+                            modifier = Modifier.weight(1f)
+                        )
+                        AboutFeatureBentoCard(
+                            icon = OtakuIcons.DataStats,
+                            title = "Your Data, Your Space",
+                            description = "Keep your viewing progress, activity, and preferences with a local-first experience.",
+                            motif = AboutCardMotif.BARS,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+            }
+
+            // 3. Personal Collection Editorial Card
+            item(key = "personal_collection") {
+                Surface(
+                    color = OtakuColors.Surface,
+                    shape = RoundedCornerShape(22.dp),
+                    border = BorderStroke(0.6.dp, OtakuColors.Border.copy(alpha = 0.85f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Icon(
+                            painter = painterResource(id = R.drawable.ic_yipyip_otaku),
+                            contentDescription = null,
+                            tint = OtakuColors.TextPrimary.copy(alpha = 0.055f),
+                            modifier = Modifier
+                                .size(116.dp)
+                                .align(Alignment.BottomEnd)
+                                .offset(x = 18.dp, y = 20.dp)
+                        )
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Text(
+                                text = "A library that's yours.",
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = OtakuColors.TextPrimary
+                            )
+                            Text(
+                                text = "From your first favorite to your latest obsession, keep every anime you love together.",
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                                color = OtakuColors.TextSecondary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                listOf(
+                                    "Watchlist",
+                                    "Favorites",
+                                    "Pinned Anime",
+                                    "Custom Collections",
+                                    "Continue Watching"
+                                ).forEach { label ->
+                                    Surface(
+                                        color = OtakuColors.SurfaceElevated,
+                                        shape = CircleShape,
+                                        border = BorderStroke(0.5.dp, OtakuColors.Border)
+                                    ) {
+                                        Text(
+                                            text = label,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = OtakuColors.TextPrimary,
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 4. Developer Signature
+            item(key = "developer_story") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text(
+                        text = "Made with love.",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = OtakuColors.TextPrimary,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = "A little passion project, built to make anime discovery and watching feel more personal.",
+                        style = MaterialTheme.typography.bodySmall.copy(lineHeight = 19.sp),
+                        color = OtakuColors.TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(2.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = OtakuIcons.Heart,
+                            contentDescription = null,
+                            tint = OtakuColors.TextPrimary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Made with love by Jeizi Productions.",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Medium,
+                            color = OtakuColors.TextPrimary
+                        )
+                    }
+                }
+            }
+
+            // 5. Application Information (Preserved Technical Details + 7-tap Developer Mode)
             item(key = "info_card") {
-                AboutGroupCard(title = "APPLICATION") {
+                AboutGroupCard(title = "APPLICATION INFORMATION") {
                     AboutRow(
-                        label = "Developed by",
+                        label = "Version",
+                        value = "v${BuildConfig.VERSION_NAME}",
+                        onClick = {
+                            if (developerModeEnabled) {
+                                Toast.makeText(
+                                    context,
+                                    "Developer mode is already enabled",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            } else {
+                                val next = versionTaps + 1
+                                if (next >= DEV_UNLOCK_TAPS) {
+                                    versionTaps = 0
+                                    onEnableDeveloperMode()
+                                    Toast.makeText(
+                                        context,
+                                        "Developer mode enabled",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } else {
+                                    versionTaps = next
+                                }
+                            }
+                        }
+                    )
+                    HorizontalDivider(
+                        color = OtakuColors.Border.copy(alpha = 0.7f),
+                        thickness = 0.6.dp,
+                        modifier = Modifier.padding(horizontal = OtakuMetrics.CardPadding)
+                    )
+                    AboutRow(
+                        label = "Developer",
                         value = "Jeizi Productions"
                     )
                     HorizontalDivider(
@@ -327,7 +528,7 @@ fun AboutOtakuScreen(
                 }
             }
 
-            // Third-Party Services Disclaimer
+            // 6. Third-Party Services Disclaimer & Attribution
             item(key = "third_party") {
                 AboutGroupCard(title = "THIRD-PARTY SERVICES") {
                     Column(
@@ -335,12 +536,12 @@ fun AboutOtakuScreen(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Text(
-                            text = "Anime discovery metadata is retrieved from AniList's public API. Streaming sources are provided solely by independent third-party extensions that you choose to install and approve.",
+                            text = "Anime discovery metadata is supplied by AniList's public API. Streaming sources are provided solely by independent third-party extensions that you choose to install and approve.",
                             style = MaterialTheme.typography.bodySmall,
                             color = OtakuColors.TextSecondary
                         )
                         Text(
-                            text = "Yipyip Otaku is an independent project and is not affiliated with, endorsed by, or partnered with AniList, CloudStream, or any extension provider.",
+                            text = "Yipyip Otaku does not host anime video content and does not guarantee free availability of every title. It is an independent project and is not affiliated with, endorsed by, or partnered with AniList, CloudStream, or any extension provider.",
                             style = MaterialTheme.typography.labelSmall,
                             color = OtakuColors.TextMuted
                         )
@@ -354,6 +555,109 @@ fun AboutOtakuScreen(
 
     if (showLicensesSheet) {
         OpenSourceLicensesSheet(onDismiss = { showLicensesSheet = false })
+    }
+}
+
+private enum class AboutCardMotif { RINGS, STACK, ARCS, BARS }
+
+@Composable
+private fun AboutFeatureBentoCard(
+    icon: ImageVector,
+    title: String,
+    description: String,
+    motif: AboutCardMotif,
+    modifier: Modifier = Modifier
+) {
+    val motifColor = OtakuColors.TextPrimary.copy(alpha = 0.055f)
+    Surface(
+        color = OtakuColors.Surface,
+        shape = RoundedCornerShape(20.dp),
+        border = BorderStroke(0.6.dp, OtakuColors.Border.copy(alpha = 0.8f)),
+        modifier = modifier.heightIn(min = 148.dp)
+    ) {
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Canvas(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(RoundedCornerShape(20.dp))
+            ) {
+                when (motif) {
+                    AboutCardMotif.RINGS -> {
+                        val center = Offset(size.width * 0.92f, size.height * 0.14f)
+                        drawCircle(motifColor, radius = 34.dp.toPx(), center = center, style = Stroke(1.5.dp.toPx()))
+                        drawCircle(motifColor, radius = 56.dp.toPx(), center = center, style = Stroke(1.2.dp.toPx()))
+                    }
+                    AboutCardMotif.STACK -> {
+                        val x = size.width - 54.dp.toPx()
+                        val y = size.height - 46.dp.toPx()
+                        repeat(3) { idx ->
+                            val offset = idx * 8.dp.toPx()
+                            drawRoundRect(
+                                color = motifColor,
+                                topLeft = Offset(x + offset, y - offset),
+                                size = Size(34.dp.toPx(), 42.dp.toPx()),
+                                cornerRadius = CornerRadius(6.dp.toPx()),
+                                style = Stroke(1.3.dp.toPx())
+                            )
+                        }
+                    }
+                    AboutCardMotif.ARCS -> {
+                        val center = Offset(size.width * 0.88f, size.height * 0.86f)
+                        drawCircle(motifColor, radius = 26.dp.toPx(), center = center, style = Stroke(1.5.dp.toPx()))
+                        drawCircle(motifColor, radius = 48.dp.toPx(), center = center, style = Stroke(1.2.dp.toPx()))
+                    }
+                    AboutCardMotif.BARS -> {
+                        val barW = 8.dp.toPx()
+                        val gap = 6.dp.toPx()
+                        val heights = listOf(18.dp, 30.dp, 24.dp, 40.dp)
+                        val startX = size.width - (heights.size * (barW + gap)) - 8.dp.toPx()
+                        heights.forEachIndexed { idx, h ->
+                            val bh = h.toPx()
+                            drawRoundRect(
+                                color = motifColor,
+                                topLeft = Offset(startX + idx * (barW + gap), size.height - bh - 10.dp.toPx()),
+                                size = Size(barW, bh),
+                                cornerRadius = CornerRadius(4.dp.toPx())
+                            )
+                        }
+                    }
+                }
+            }
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(OtakuColors.SurfaceElevated),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = OtakuColors.TextPrimary,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    color = OtakuColors.TextPrimary,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = description,
+                    style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                    color = OtakuColors.TextSecondary
+                )
+            }
+        }
     }
 }
 

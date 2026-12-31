@@ -20,6 +20,11 @@ enum class HomeSectionId(
         title = "Continue Watching",
         subtitle = "Resume where you left off"
     ),
+    RECENTLY_AIRED(
+        stableId = "recently_aired",
+        title = "Recently Aired",
+        subtitle = "Episodes aired in the last 3 days"
+    ),
     FOR_YOU(
         stableId = "for_you",
         title = "For You",
@@ -45,6 +50,17 @@ enum class HomeSectionId(
         title = "Top Rated",
         subtitle = "Highest-rated anime"
     ),
+    GENRES(
+        stableId = "genres",
+        title = "Genres",
+        subtitle = "Browse anime by genre"
+    ),
+    CALENDAR(
+        stableId = "calendar",
+        title = "Calendar",
+        subtitle = "Upcoming airing schedule"
+    ),
+    @Deprecated("Replaced by GENRES and CALENDAR in Discovery 2.1")
     EXPLORE(
         stableId = "explore",
         title = "Explore",
@@ -55,12 +71,14 @@ enum class HomeSectionId(
         val DEFAULT_ORDER: List<HomeSectionId> = listOf(
             PINNED,
             CONTINUE_WATCHING,
-            FOR_YOU,
-            BECAUSE_YOU_WATCHED,
+            RECENTLY_AIRED,
             TRENDING,
-            SEASONAL,
+            FOR_YOU,
             TOP_RATED,
-            EXPLORE
+            SEASONAL,
+            BECAUSE_YOU_WATCHED,
+            GENRES,
+            CALENDAR
         )
 
         fun fromStableId(raw: String?): HomeSectionId? =
@@ -116,6 +134,85 @@ object HomeSectionOrdering {
         if (raw.isNullOrBlank()) return HomeSectionId.DEFAULT_ORDER
         return normalize(raw.split(","))
     }
+
+    /**
+     * One-time migration for persisted Home layouts saved before [HomeSectionId.RECENTLY_AIRED]
+     * existed: inserts `RECENTLY_AIRED` immediately after `CONTINUE_WATCHING` (or right after
+     * `PINNED` if `CONTINUE_WATCHING` is absent) without disturbing the relative order of any
+     * existing section. If `RECENTLY_AIRED` is already present, returns normalized order unchanged.
+     */
+    fun migrateAddRecentlyAired(savedIds: List<String>): List<HomeSectionId> {
+        val alreadyHasRecentlyAired = savedIds.any {
+            fromStableIdOrNull(it) == HomeSectionId.RECENTLY_AIRED
+        }
+        val normalized = normalize(savedIds)
+        if (alreadyHasRecentlyAired) return normalized
+
+        val withoutRecent = normalized.filter { it != HomeSectionId.RECENTLY_AIRED }.toMutableList()
+        val cwIdx = withoutRecent.indexOf(HomeSectionId.CONTINUE_WATCHING)
+        val pinnedIdx = withoutRecent.indexOf(HomeSectionId.PINNED)
+        val insertIdx = when {
+            cwIdx >= 0 -> cwIdx + 1
+            pinnedIdx >= 0 -> pinnedIdx + 1
+            else -> 0
+        }
+        withoutRecent.add(insertIdx, HomeSectionId.RECENTLY_AIRED)
+        return withoutRecent
+    }
+
+    /**
+     * One-time Discovery 2.1 migration: replaces any legacy `"explore"` slot in-place with
+     * [HomeSectionId.GENRES] followed by [HomeSectionId.CALENDAR] while preserving all other
+     * custom ordering and hidden-section preferences. If `"explore"` was hidden, both
+     * replacement sections inherit that hidden state. Never duplicates IDs.
+     */
+    fun migrateExploreToGenresAndCalendar(
+        savedIds: List<String>,
+        hiddenIds: Collection<String> = emptySet(),
+        includeRecentlyAiredAfterContinueWatching: Boolean = false
+    ): Pair<List<HomeSectionId>, Set<HomeSectionId>> {
+        val expandedOrder = ArrayList<String>(savedIds.size + 2)
+        val hasGenres = savedIds.any { it.trim().equals(HomeSectionId.GENRES.stableId, ignoreCase = true) }
+        val hasCalendar = savedIds.any { it.trim().equals(HomeSectionId.CALENDAR.stableId, ignoreCase = true) }
+        var replacedExplore = false
+        for (raw in savedIds) {
+            val trimmed = raw.trim()
+            if (trimmed.equals("explore", ignoreCase = true)) {
+                if (!replacedExplore) {
+                    replacedExplore = true
+                    if (!hasGenres) expandedOrder.add(HomeSectionId.GENRES.stableId)
+                    if (!hasCalendar) expandedOrder.add(HomeSectionId.CALENDAR.stableId)
+                }
+            } else if (trimmed.isNotEmpty()) {
+                expandedOrder.add(trimmed)
+            }
+        }
+        val order = if (includeRecentlyAiredAfterContinueWatching) {
+            migrateAddRecentlyAired(expandedOrder)
+        } else {
+            normalize(expandedOrder)
+        }
+
+        val expandedHidden = LinkedHashSet<String>()
+        var exploreWasHidden = false
+        for (raw in hiddenIds) {
+            val trimmed = raw.trim()
+            if (trimmed.equals("explore", ignoreCase = true)) {
+                exploreWasHidden = true
+            } else if (trimmed.isNotEmpty()) {
+                expandedHidden.add(trimmed)
+            }
+        }
+        if (exploreWasHidden) {
+            expandedHidden.add(HomeSectionId.GENRES.stableId)
+            expandedHidden.add(HomeSectionId.CALENDAR.stableId)
+        }
+        val hidden = normalizeHidden(expandedHidden)
+        return order to hidden
+    }
+
+    private fun fromStableIdOrNull(raw: String?): HomeSectionId? =
+        HomeSectionId.fromStableId(raw)
 
     fun isDefault(order: List<HomeSectionId>): Boolean =
         order == HomeSectionId.DEFAULT_ORDER

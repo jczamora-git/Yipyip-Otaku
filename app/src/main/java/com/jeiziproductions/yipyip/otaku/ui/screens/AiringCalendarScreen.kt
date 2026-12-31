@@ -100,7 +100,19 @@ fun AiringCalendarScreen(
             .groupBy { dayKeyFmt.format(Date(it.airingAtUnixSeconds * 1000L)) }
     }
 
-    val pagerState = rememberPagerState(initialPage = 0, pageCount = { days.size })
+    val initialPage = remember(state.initialCalendarDayKey, days) {
+        val key = state.initialCalendarDayKey
+        when {
+            key == null || key == "today" || key == "next_7_days" -> 0
+            key == "tomorrow" -> if (days.size > 1) 1 else 0
+            key.startsWith("date:") -> {
+                val target = key.removePrefix("date:")
+                days.indexOfFirst { it.dayKey == target }.coerceAtLeast(0)
+            }
+            else -> 0
+        }
+    }
+    val pagerState = rememberPagerState(initialPage = initialPage, pageCount = { days.size })
 
     Column(
         modifier = Modifier

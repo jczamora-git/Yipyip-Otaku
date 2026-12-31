@@ -54,10 +54,10 @@ class PinnedAnimeLogicTest {
         assertEquals(HomeSectionId.PINNED, HomeSectionId.DEFAULT_ORDER.first())
         assertEquals(HomeSectionId.CONTINUE_WATCHING, HomeSectionId.DEFAULT_ORDER[1])
 
-        val legacyOrder = listOf(HomeSectionId.TRENDING.stableId, HomeSectionId.EXPLORE.stableId)
+        val legacyOrder = listOf(HomeSectionId.TRENDING.stableId, HomeSectionId.GENRES.stableId)
         val normalized = HomeSectionOrdering.normalize(legacyOrder)
         assertEquals(HomeSectionId.TRENDING, normalized[0])
-        assertEquals(HomeSectionId.EXPLORE, normalized[1])
+        assertEquals(HomeSectionId.GENRES, normalized[1])
         assertTrue(HomeSectionId.PINNED in normalized)
     }
 
@@ -68,7 +68,7 @@ class PinnedAnimeLogicTest {
             HomeSectionId.CONTINUE_WATCHING,
             HomeSectionId.PINNED,
             HomeSectionId.SEASONAL,
-            HomeSectionId.EXPLORE
+            HomeSectionId.GENRES
         )
         val withPins = HomeSectionOrdering.effectiveDisplayOrder(
             savedOrder = customOrder,
@@ -82,7 +82,7 @@ class PinnedAnimeLogicTest {
                 HomeSectionId.PINNED,
                 HomeSectionId.TRENDING,
                 HomeSectionId.CONTINUE_WATCHING,
-                HomeSectionId.EXPLORE
+                HomeSectionId.GENRES
             ),
             withPins
         )
@@ -97,7 +97,7 @@ class PinnedAnimeLogicTest {
             listOf(
                 HomeSectionId.TRENDING,
                 HomeSectionId.CONTINUE_WATCHING,
-                HomeSectionId.EXPLORE
+                HomeSectionId.GENRES
             ),
             withoutPins
         )

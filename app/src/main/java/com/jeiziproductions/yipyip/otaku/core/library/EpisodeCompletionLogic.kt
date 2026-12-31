@@ -213,20 +213,35 @@ object EpisodeCompletionLogic {
             grouped.getOrPut(key) { mutableListOf() }.add(entry)
         }
         return grouped.values.map { group ->
-            val latest = group.maxByOrNull { it.updatedAtMs } ?: group.first()
+            val latest = group.maxWithOrNull(
+                compareBy<WatchHistoryEntry> { it.lastWatchedAtMs }
+                    .thenBy { it.updatedAtMs }
+            ) ?: group.first()
+            val maxLastWatched = group.maxOf { it.lastWatchedAtMs }
             val mergedAniListId = latest.anilistId?.takeIf { it > 0 }
                 ?: group.firstNotNullOfOrNull { it.anilistId?.takeIf { id -> id > 0 } }
                 ?: resolveAniListId(latest.animeId)?.takeIf { it > 0 }
             val mergedThumb = latest.thumbnailUrl ?: group.firstNotNullOfOrNull { it.thumbnailUrl }
-            if (mergedAniListId == latest.anilistId && mergedThumb == latest.thumbnailUrl) {
+            if (mergedAniListId == latest.anilistId &&
+                mergedThumb == latest.thumbnailUrl &&
+                maxLastWatched == latest.lastWatchedAtMs
+            ) {
                 latest
             } else {
                 latest.copy(
                     anilistId = mergedAniListId,
-                    thumbnailUrl = mergedThumb
+                    thumbnailUrl = mergedThumb,
+                    lastWatchedAtMs = maxLastWatched
                 )
             }
-        }.sortedByDescending { it.updatedAtMs }
+        }.sortedWith(
+            compareByDescending<WatchHistoryEntry> { it.lastWatchedAtMs }
+                .thenByDescending { it.updatedAtMs }
+                .thenBy {
+                    val aid = it.anilistId?.takeIf { id -> id > 0 } ?: resolveAniListId(it.animeId)?.takeIf { id -> id > 0 }
+                    canonicalAnimeKey(aid, it.sourceId, it.animeId)
+                }
+        )
     }
 
     /**

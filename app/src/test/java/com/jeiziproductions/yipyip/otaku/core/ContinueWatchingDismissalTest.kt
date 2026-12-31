@@ -122,4 +122,48 @@ class ContinueWatchingDismissalTest {
         // Empty list remains empty
         assertTrue(ContinueWatchingLogic.removeHistoryEntry(emptyList(), a).isEmpty())
     }
+
+    @Test
+    fun `resolveLastWatchedAtMs only updates on qualified genuine playback`() {
+        assertEquals(1_000L, ContinueWatchingLogic.resolveLastWatchedAtMs(1_000L, sessionQualified = false, nowMs = 9_999L))
+        assertEquals(9_999L, ContinueWatchingLogic.resolveLastWatchedAtMs(1_000L, sessionQualified = true, nowMs = 9_999L))
+        assertEquals(0L, ContinueWatchingLogic.resolveLastWatchedAtMs(0L, sessionQualified = false, nowMs = 5_000L))
+        assertEquals(5_000L, ContinueWatchingLogic.LAST_WATCHED_ACTIVITY_THRESHOLD_MS)
+    }
+
+    @Test
+    fun `continue watching sorts by lastWatchedAtMs descending even when another entry has newer updatedAtMs`() {
+        val a = entry("a", updatedAtMs = 10_000L).copy(lastWatchedAtMs = 1_000L)
+        val b = entry("b", updatedAtMs = 2_000L).copy(lastWatchedAtMs = 2_000L)
+        val c = entry("c", updatedAtMs = 3_000L).copy(lastWatchedAtMs = 5_000L)
+        val input = listOf(a, b, c)
+
+        val ordered = ContinueWatchingLogic.filter(input, emptyMap())
+
+        assertEquals(listOf("c", "b", "a"), ordered.map { it.animeId })
+        assertEquals(listOf("a", "b", "c"), input.map { it.animeId })
+    }
+
+    @Test
+    fun `dismissal ignores updatedAtMs bump without qualified lastWatchedAtMs`() {
+        val dismissed = mapOf("anilist:100" to 5_000L)
+        val nonQualifiedOpen = entry("a1", anilistId = 100, updatedAtMs = 9_000L).copy(lastWatchedAtMs = 1_000L)
+        assertTrue(ContinueWatchingLogic.filter(listOf(nonQualifiedOpen), dismissed).isEmpty())
+
+        val qualifiedRewatch = entry("a1", anilistId = 100, updatedAtMs = 9_000L).copy(lastWatchedAtMs = 9_000L)
+        assertEquals(listOf("a1"), ContinueWatchingLogic.filter(listOf(qualifiedRewatch), dismissed).map { it.animeId })
+    }
+
+    @Test
+    fun `deduplicateWatchHistory preserves highest lastWatchedAtMs across providers`() {
+        val srcA = entry("a_src1", sourceId = "cs:a", anilistId = 55, updatedAtMs = 8_000L).copy(lastWatchedAtMs = 2_000L)
+        val srcB = entry("a_src2", sourceId = "cs:b", anilistId = 55, updatedAtMs = 4_000L).copy(lastWatchedAtMs = 4_000L)
+
+        val deduped = com.jeiziproductions.yipyip.otaku.core.library.EpisodeCompletionLogic
+            .deduplicateWatchHistory(listOf(srcA, srcB))
+
+        assertEquals(1, deduped.size)
+        assertEquals("a_src2", deduped.first().animeId)
+        assertEquals(4_000L, deduped.first().lastWatchedAtMs)
+    }
 }

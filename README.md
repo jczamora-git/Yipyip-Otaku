@@ -28,7 +28,7 @@ Developed by **Jeizi Productions**.
 
 | Track | Version | Status |
 | --- | --- | --- |
-| **Latest Stable Release** | **v1.3.1** — *Player Reliability & Experience Patch* | [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) |
+| **Latest Stable Release** | **v1.4.0** — *Discovery & Experience Update* | [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases/latest) |
 
 > **Note:** Official APKs and `SHA256SUMS.txt` are published on [GitHub Releases](https://github.com/jczamora-git/Yipyip-Otaku/releases). See [CHANGELOG.md](CHANGELOG.md) for the complete version history.
 
@@ -49,9 +49,9 @@ Developed by **Jeizi Productions**.
 
 ### Discovery, Search & Home Personalization
 Yipyip Otaku builds on AniList public GraphQL discovery:
-- **Home feeds:** Trending Now, Popular Anime, Top Rated, Seasonal Anime, Recently Aired, and See All lists.
+- **Discovery 2.1 Home feeds:** Auto-rotating single-card **For You** and **This Season** featured carousels (2-second interval with smooth slides and manual swiping), ranked **Trending Now**, compact 3-row **Recently Aired**, **Top Rated**, **Genres**, and **Calendar** carousels with `56dp` square thumbnails, and compact below-anchor **Genres** and **Calendar** dropdowns with persisted selections.
 - **Pinned Anime:** Pin priority anime directly from Anime Details. Whenever at least one anime is pinned, **Pinned** appears as the very first section on Home (above Continue Watching) with long-press **Unpin from Home**.
-- **Continue Watching Management:** Long-press any Continue Watching card to remove it with Undo, keeping watch history and progress intact.
+- **Continue Watching Management:** Compact `16:9` landscape cards sorted by authoritative `lastWatchedAtMs` playback activity (5-second real playback threshold) with long-press removal + Undo, keeping watch history and progress intact.
 - **Advanced Search & Shuffle:** Search with live suggestions, local history, release status, season, decade-based year picker, multi-select genres/tags, and **Shuffle / Surprise Me** (up to 12 random anime suggestions).
 - **Because You Watched Multi-Group Feed:** Browse paginated recommendation groups inspired by multiple watched titles, with Hide Group, Undo, and Restore.
 - **Genres & Airing Calendar:** Single/multi-genre browsing and upcoming 7-day airing schedule.
